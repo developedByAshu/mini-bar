@@ -1,0 +1,11 @@
+[package]
+name = "minibar-shared"
+version.workspace = true
+edition.workspace = true
+description = "Settings and rules for Mini Bar, kept apart from AppKit so they can be tested"
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "minibar_shared"
+path = "src/lib.rs"
