@@ -1,0 +1,73 @@
+//! The app's side of hiding: starts the helper (see `helper_main.rs`) and sends it orders.
+
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, Command, Stdio};
+
+/// Where the helper sits inside Mini Bar.app.
+const HELPER_PATH: &str = "../Helpers/MiniBarHelper.app/Contents/MacOS/MiniBarHelper";
+
+#[derive(Default)]
+pub struct Hider {
+    child: Option<(Child, ChildStdin)>,
+    /// The last order sent, so the same one is not sent twice.
+    last: Option<String>,
+}
+
+fn helper_path() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let path = exe.parent()?.join(HELPER_PATH);
+    path.exists().then_some(path)
+}
+
+impl Hider {
+    /// Returns true when the helper ships inside this copy of the app.
+    pub fn is_installed() -> bool {
+        helper_path().is_some()
+    }
+
+    fn start(&mut self) -> Option<&mut ChildStdin> {
+        let alive = self.child.as_mut().is_some_and(|(child, _)| matches!(child.try_wait(), Ok(None)));
+        if !alive {
+            let mut child = Command::new(helper_path()?).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().ok()?;
+            let stdin = child.stdin.take()?;
+            self.child = Some((child, stdin));
+            self.last = None;
+        }
+        self.child.as_mut().map(|(_, stdin)| stdin)
+    }
+
+    fn send(&mut self, order: String) {
+        if self.last.as_deref() == Some(order.as_str()) {
+            return;
+        }
+        let sent = self.start().is_some_and(|stdin| writeln!(stdin, "{order}").and_then(|()| stdin.flush()).is_ok());
+        if sent {
+            self.last = Some(order);
+        } else {
+            // The helper died: start a fresh one next time.
+            self.child = None;
+            self.last = None;
+        }
+    }
+
+    /// Hides every app's icons except the allowed ones, or shows everything when `allowed` is None.
+    pub fn apply(&mut self, allowed: Option<Vec<String>>) {
+        match allowed {
+            Some(ids) => self.send(format!("hide {}", ids.join(","))),
+            // Nothing to hide: only tell a running helper, never start one for it.
+            None if self.child.is_some() => self.send("show".to_string()),
+            None => {}
+        }
+    }
+}
+
+impl Drop for Hider {
+    /// Closing the pipe makes the helper end the hide and exit.
+    fn drop(&mut self) {
+        if let Some((mut child, stdin)) = self.child.take() {
+            drop(stdin);
+            let _ = child.wait();
+        }
+    }
+}

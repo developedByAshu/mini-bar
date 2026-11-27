@@ -1,0 +1,31 @@
+[package]
+name = "minibar-mac"
+version.workspace = true
+edition.workspace = true
+description = "Tucks menu bar icons away behind one small icon"
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "minibar_mac"
+path = "src/lib.rs"
+
+[[bin]]
+name = "MiniBar"
+path = "src/main.rs"
+
+# Holds the hide for the app. It runs as its own bundle, since the app that holds a hide always
+# loses its own icons too (measured on macOS 27.2).
+[[bin]]
+name = "MiniBarHelper"
+path = "src/helper_main.rs"
+
+[dependencies]
+minibar-shared = { path = "../shared" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-app-kit = "0.3"
+block2 = "0.6"
+dispatch2 = "0.3"
