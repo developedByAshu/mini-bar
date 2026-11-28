@@ -137,3 +137,5 @@ killall MiniBar MiniBarHelper
 ## Licence
 
 [GPL-3.0](LICENSE). The hiding approach is adapted from Icey, Barometer and Thaw, all GPL-3.0.
+
+<!-- README reviewed 29 Nov 2026 -->
