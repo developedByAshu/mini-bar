@@ -1,5 +1,23 @@
 //! The update rules, kept free of AppKit so they can be tested: when a check is due, whether a release
-//! is newer, and reading the few fields Mini Bar needs from GitHub's release reply.
+//! is newer, reading the few fields Mini Bar needs from GitHub's release reply, checking the signature
+//! on a release's checksums and which hosts a download may come from.
+
+use ed25519_dalek::{Signature, VerifyingKey};
+
+/// The Ed25519 public key whose private half signs every release's SHA256SUMS.txt.
+pub const RELEASE_PUBLIC_KEY: &str = "bbd08975bd6d26ecc33be00d62d3dd0f68f98d8856e7e8447896fa8bc96d02a4";
+
+/// Where a release's signature sits: one line of hex, the signature over that release's SHA256SUMS.txt.
+pub const SIGNATURE_URL_BASE: &str = "https://raw.githubusercontent.com/developedByAshu/mini-bar/main/signatures/";
+
+/// The only places an update may be fetched from.
+pub const ALLOWED_URL_PREFIXES: [&str; 5] = [
+    "https://api.github.com/repos/developedByAshu/",
+    "https://github.com/developedByAshu/",
+    "https://objects.githubusercontent.com/",
+    "https://release-assets.githubusercontent.com/",
+    "https://raw.githubusercontent.com/developedByAshu/",
+];
 
 /// How often Mini Bar looks for a new release.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -129,6 +147,48 @@ pub fn checksum_for(sums: &str, file_name: &str) -> Option<String> {
         let name = parts.next()?.trim_start_matches('*');
         (name == file_name && sum.len() == 64 && sum.chars().all(|character| character.is_ascii_hexdigit())).then(|| sum.to_lowercase())
     })
+}
+
+/// Returns true when a URL is on one of the hosts an update may come from.
+pub fn is_allowed_url(url: &str) -> bool {
+    ALLOWED_URL_PREFIXES.iter().any(|prefix| url.starts_with(prefix)) && !url.chars().any(|character| character.is_whitespace() || character.is_control())
+}
+
+/// Returns the link to a release's signature file. Tags outside [A-Za-z0-9.-] get none.
+pub fn signature_url(tag: &str) -> Option<String> {
+    let is_plain = !tag.is_empty() && tag.chars().all(|character| character.is_ascii_alphanumeric() || character == '.' || character == '-');
+    is_plain.then(|| format!("{SIGNATURE_URL_BASE}{tag}.sig"))
+}
+
+/// Reads exactly `N` bytes from hex text, or None when the length or a digit is wrong.
+fn hex_bytes<const N: usize>(text: &str) -> Option<[u8; N]> {
+    let text = text.as_bytes();
+    if text.len() != N * 2 {
+        return None;
+    }
+    let digit = |byte: u8| char::from(byte).to_digit(16).and_then(|value| u8::try_from(value).ok());
+    let mut bytes = [0u8; N];
+    for (index, pair) in text.chunks(2).enumerate() {
+        bytes[index] = digit(pair[0])? << 4 | digit(pair[1])?;
+    }
+    Some(bytes)
+}
+
+/// Returns true when `signature_hex` (one line, 128 hex chars) is a valid Ed25519 signature by
+/// `public_key_hex` over the exact bytes of `sums`.
+pub fn is_signed_by(sums: &[u8], signature_hex: &str, public_key_hex: &str) -> bool {
+    let (Some(key), Some(signature)) = (hex_bytes::<32>(public_key_hex), hex_bytes::<64>(signature_hex.trim())) else {
+        return false;
+    };
+    let Ok(key) = VerifyingKey::from_bytes(&key) else {
+        return false;
+    };
+    key.verify_strict(sums, &Signature::from_bytes(&signature)).is_ok()
+}
+
+/// Returns true when a release's SHA256SUMS.txt carries a valid signature from Mini Bar's release key.
+pub fn is_release_signed(sums: &[u8], signature_hex: &str) -> bool {
+    is_signed_by(sums, signature_hex, RELEASE_PUBLIC_KEY)
 }
 
 #[cfg(test)]
