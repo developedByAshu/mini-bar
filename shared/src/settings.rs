@@ -1,6 +1,7 @@
 //! The saved choices, as plain "key=value" lines like NetSpeedGauge and Juice Bar, so a hand edit is easy.
 
 use crate::icon::IconStyle;
+use crate::update::UpdateCheck;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -20,9 +21,14 @@ pub const SMALL_SCREEN_POINTS_MAX: u32 = 3000;
 pub const SMALL_SCREEN_POINTS_STEP: u32 = 100;
 
 /// The menu's text size in points, as NetSpeedGauge's: the whole menu scales from it.
-pub const MENU_FONT_POINTS_DEFAULT: u32 = 9;
+pub const MENU_FONT_POINTS_DEFAULT: u32 = 10;
 pub const MENU_FONT_POINTS_MIN: u32 = 7;
-pub const MENU_FONT_POINTS_MAX: u32 = 12;
+pub const MENU_FONT_POINTS_MAX: u32 = 16;
+
+/// The Bar's and the List's sizes, in the same points as the menu's text. Each has its own setting: the
+/// slim Bar needs to be larger than the menus to be easy to hit, and the List scales like a menu.
+pub const BAR_POINTS_DEFAULT: u32 = 12;
+pub const LIST_POINTS_DEFAULT: u32 = 11;
 
 /// Where an app's menu bar icons live.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -50,6 +56,33 @@ impl Section {
     }
 }
 
+/// How the tucked away apps show when the Mini Bar icon is clicked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ShowAs {
+    /// A strip of icons just under the menu bar.
+    #[default]
+    Bar,
+    /// A drop-down list of icons and names.
+    List,
+}
+
+impl ShowAs {
+    pub fn from_number(number: u8) -> Self {
+        if number == 1 {
+            Self::List
+        } else {
+            Self::Bar
+        }
+    }
+
+    pub fn number(self) -> u8 {
+        self as u8
+    }
+}
+
+/// The look of Mini Bar's own windows, as NetSpeedGauge's: 0 follows the Mac, 1 light, 2 dark.
+pub const WINDOW_THEMES: [&str; 3] = ["Same as system", "Light", "Dark"];
+
 /// What the user chose.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
@@ -67,6 +100,23 @@ pub struct Settings {
     pub sections: BTreeMap<String, Section>,
     /// The menu's text size, 7 to 12 points.
     pub menu_font_points: u32,
+    /// Bar or List.
+    pub show_as: ShowAs,
+    /// The Bar's size, 7 to 16 points.
+    pub bar_points: u32,
+    /// The List's size, 7 to 16 points.
+    pub list_points: u32,
+    /// The user's order for the Bar, the List and the Items page, by bundle id. Apps not in it come
+    /// after, by name.
+    pub order: Vec<String>,
+    /// 0 same as system, 1 light, 2 dark.
+    pub window_theme: u8,
+    /// The settings window stays above other apps.
+    pub keeps_windows_on_top: bool,
+    /// How often to look for a new release.
+    pub update_check: UpdateCheck,
+    /// When the last check ran, in seconds since 1970. 0 means never.
+    pub last_update_check: u64,
     /// Off in tests and previews, so they never touch the real file.
     pub is_saved_to_disk: bool,
 }
@@ -81,6 +131,14 @@ impl Default for Settings {
             icon_style: IconStyle::default(),
             sections: BTreeMap::new(),
             menu_font_points: MENU_FONT_POINTS_DEFAULT,
+            show_as: ShowAs::default(),
+            bar_points: BAR_POINTS_DEFAULT,
+            list_points: LIST_POINTS_DEFAULT,
+            order: Vec::new(),
+            window_theme: 0,
+            keeps_windows_on_top: false,
+            update_check: UpdateCheck::default(),
+            last_update_check: 0,
             is_saved_to_disk: true,
         }
     }
@@ -106,6 +164,14 @@ impl Settings {
             format!("small_screen_points={}", self.small_screen_points),
             format!("icon_style={}", self.icon_style.number()),
             format!("menu_font_points={}", self.menu_font_points),
+            format!("show_as={}", self.show_as.number()),
+            format!("bar_points={}", self.bar_points),
+            format!("list_points={}", self.list_points),
+            format!("order={}", self.order.join(",")),
+            format!("window_theme={}", self.window_theme),
+            format!("keeps_windows_on_top={}", u8::from(self.keeps_windows_on_top)),
+            format!("update_check={}", self.update_check.number()),
+            format!("last_update_check={}", self.last_update_check),
         ];
         // Shown is the default, so only the apps the user tucked away are written.
         lines.extend(self.sections.iter().filter(|(_, section)| **section != Section::Shown).map(|(id, section)| format!("section.{id}={}", section.number())));
@@ -124,6 +190,14 @@ impl Settings {
                 "small_screen_points" => settings.small_screen_points = number_in(value, SMALL_SCREEN_POINTS_DEFAULT, SMALL_SCREEN_POINTS_MIN, SMALL_SCREEN_POINTS_MAX),
                 "icon_style" => settings.icon_style = IconStyle::from_number(value.parse().unwrap_or(0)),
                 "menu_font_points" => settings.menu_font_points = number_in(value, MENU_FONT_POINTS_DEFAULT, MENU_FONT_POINTS_MIN, MENU_FONT_POINTS_MAX),
+                "bar_points" => settings.bar_points = number_in(value, BAR_POINTS_DEFAULT, MENU_FONT_POINTS_MIN, MENU_FONT_POINTS_MAX),
+                "list_points" => settings.list_points = number_in(value, LIST_POINTS_DEFAULT, MENU_FONT_POINTS_MIN, MENU_FONT_POINTS_MAX),
+                "show_as" => settings.show_as = ShowAs::from_number(value.parse().unwrap_or(0)),
+                "order" => settings.order = value.split(',').map(str::trim).filter(|id| !id.is_empty()).map(str::to_string).collect(),
+                "window_theme" => settings.window_theme = number_in(value, 0, 0, 2) as u8,
+                "keeps_windows_on_top" => settings.keeps_windows_on_top = value == "1",
+                "update_check" => settings.update_check = UpdateCheck::from_number(value.parse().unwrap_or(1)),
+                "last_update_check" => settings.last_update_check = value.parse().unwrap_or(0),
                 _ => {
                     if let Some(id) = key.strip_prefix("section.") {
                         let section = Section::from_number(value.parse().unwrap_or(0));
@@ -178,7 +252,24 @@ mod tests {
         let mut sections = BTreeMap::new();
         sections.insert("com.example.one".to_string(), Section::Hidden);
         sections.insert("com.example.two".to_string(), Section::AlwaysHidden);
-        let settings = Settings { rehide_seconds: 25, shows_on_hover: true, hides_on_small_screens: false, small_screen_points: 1400, icon_style: IconStyle::Eye, sections, menu_font_points: 11, is_saved_to_disk: true };
+        let settings = Settings {
+            rehide_seconds: 25,
+            shows_on_hover: true,
+            hides_on_small_screens: false,
+            small_screen_points: 1400,
+            icon_style: IconStyle::Eye,
+            sections,
+            menu_font_points: 11,
+            show_as: ShowAs::List,
+            bar_points: 14,
+            list_points: 8,
+            order: vec!["com.example.two".to_string(), "com.example.one".to_string()],
+            window_theme: 2,
+            keeps_windows_on_top: true,
+            update_check: UpdateCheck::Weekly,
+            last_update_check: 1_790_000_000,
+            is_saved_to_disk: true,
+        };
         assert_eq!(Settings::from_text(&settings.to_text()), settings);
     }
 
@@ -189,10 +280,11 @@ mod tests {
 
     #[test]
     fn out_of_range_values_are_clamped() {
-        let settings = Settings::from_text("rehide_seconds=900\nsmall_screen_points=10\nmenu_font_points=40\n");
+        let settings = Settings::from_text("rehide_seconds=900\nsmall_screen_points=10\nmenu_font_points=40\nbar_points=2\n");
         assert_eq!(settings.rehide_seconds, REHIDE_SECONDS_MAX);
         assert_eq!(settings.small_screen_points, SMALL_SCREEN_POINTS_MIN);
         assert_eq!(settings.menu_font_points, MENU_FONT_POINTS_MAX);
+        assert_eq!(settings.bar_points, MENU_FONT_POINTS_MIN);
     }
 
     #[test]

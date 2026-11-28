@@ -7,35 +7,73 @@
 use crate::settings::{Section, Settings, REHIDE_SECONDS_DEFAULT};
 use std::collections::BTreeSet;
 
-/// How much is out on the bar.
+/// Which tucked away apps the Bar or List shows: a click shows the Show on click apps, an Option-click
+/// the Never show ones too.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Reveal {
-    /// Hidden and Always hidden apps are tucked away.
-    Tucked,
-    /// Hidden apps are out; Always hidden ones stay away.
-    HiddenOut,
-    /// Everything is out.
-    AllOut,
+pub enum PanelScope {
+    OnClick,
+    All,
 }
 
-/// Returns the apps whose icons stay away in a state.
-pub fn apps_to_hide(settings: &Settings, reveal: Reveal) -> BTreeSet<String> {
-    let wanted = |section: Section| match reveal {
-        Reveal::Tucked => section != Section::Shown,
-        Reveal::HiddenOut => section == Section::AlwaysHidden,
-        Reveal::AllOut => false,
-    };
-    settings.sections.iter().filter(|(_, section)| wanted(**section)).map(|(id, _)| id.clone()).collect()
+impl PanelScope {
+    pub fn for_click(is_option: bool) -> Self {
+        if is_option {
+            Self::All
+        } else {
+            Self::OnClick
+        }
+    }
+
+    /// Returns true when an app in this section belongs in the panel.
+    pub fn includes(self, section: Section) -> bool {
+        match self {
+            Self::OnClick => section == Section::Hidden,
+            Self::All => section != Section::Shown,
+        }
+    }
 }
 
-/// Returns the allow list for a hide: every running app except those to hide. Mini Bar's own id is
-/// always kept, so its icon can never be hidden by its own choices. None means nothing needs hiding,
-/// and then no hide should be on at all (a live hide also stops clicks on the clock).
-pub fn allow_list(running: &BTreeSet<String>, to_hide: &BTreeSet<String>, own_id: &str) -> Option<Vec<String>> {
+/// Returns the apps whose icons stay away: every tucked away app, bar the one opened from the Bar or
+/// List (`opened`), which is let back for a moment so its own menu can open.
+pub fn apps_to_hide(settings: &Settings, opened: Option<&str>) -> BTreeSet<String> {
+    settings.sections.iter().filter(|(id, section)| **section != Section::Shown && Some(id.as_str()) != opened).map(|(id, _)| id.clone()).collect()
+}
+
+/// Sorts items into the user's order: ids found in `order` first, in that order, then the rest by name.
+pub fn sort_by_order<T>(items: &mut [T], order: &[String], id_of: impl Fn(&T) -> &str, name_of: impl Fn(&T) -> String) {
+    items.sort_by_cached_key(|item| {
+        let position = order.iter().position(|id| id == id_of(item)).unwrap_or(usize::MAX);
+        (position, name_of(item).to_lowercase())
+    });
+}
+
+/// Returns the new saved order after the item at `from` in `shown` is dragged to slot `to`. The shown
+/// ids come first in their new order, then every other id the old order held, so hidden choices for
+/// apps not running now keep their place among themselves.
+pub fn moved(order: &[String], shown: &[String], from: usize, to: usize) -> Vec<String> {
+    let mut reordered: Vec<String> = shown.to_vec();
+    if from < reordered.len() {
+        let item = reordered.remove(from);
+        reordered.insert(to.min(reordered.len()), item);
+    }
+    let rest = order.iter().filter(|id| !reordered.contains(id)).cloned().collect::<Vec<_>>();
+    reordered.extend(rest);
+    reordered
+}
+
+/// Returns the allow list for a hide: every known app (`known`: the installed apps and every app seen
+/// running) except those to hide. Mini Bar's own id is always kept, so its icon can never be hidden by
+/// its own choices. None means no running app needs hiding, and then no hide should be on at all (a
+/// live hide also stops clicks on the clock).
+///
+/// The list is built from known apps rather than the running ones so it stays the same when apps
+/// start and quit: each new list means a new hide, and macOS re-lays out the menu bar for a moment
+/// while it swaps hides, which made the icons jump.
+pub fn allow_list(running: &BTreeSet<String>, known: &BTreeSet<String>, to_hide: &BTreeSet<String>, own_id: &str) -> Option<Vec<String>> {
     if !running.iter().any(|id| to_hide.contains(id) && id != own_id) {
         return None;
     }
-    let mut allowed: BTreeSet<String> = running.difference(to_hide).cloned().collect();
+    let mut allowed: BTreeSet<String> = known.union(running).filter(|id| !to_hide.contains(*id)).cloned().collect();
     allowed.insert(own_id.to_string());
     Some(allowed.into_iter().collect())
 }
@@ -52,16 +90,6 @@ pub fn rehide_after(settings: &Settings, is_small: bool) -> Option<u32> {
         (0, true) => Some(REHIDE_SECONDS_DEFAULT),
         (0, false) => None,
         (seconds, _) => Some(seconds),
-    }
-}
-
-/// Returns the state a click moves to: a plain click toggles the Hidden apps, an Option-click
-/// toggles everything.
-pub fn after_click(current: Reveal, is_option: bool) -> Reveal {
-    match (current, is_option) {
-        (Reveal::Tucked, false) => Reveal::HiddenOut,
-        (Reveal::Tucked, true) | (Reveal::HiddenOut, true) => Reveal::AllOut,
-        _ => Reveal::Tucked,
     }
 }
 
@@ -82,40 +110,68 @@ mod tests {
     }
 
     #[test]
-    fn each_state_hides_the_right_apps() {
-        let settings = settings_with(&[("a", Section::Hidden), ("b", Section::AlwaysHidden)]);
-        assert_eq!(apps_to_hide(&settings, Reveal::Tucked), set(&["a", "b"]));
-        assert_eq!(apps_to_hide(&settings, Reveal::HiddenOut), set(&["b"]));
-        assert!(apps_to_hide(&settings, Reveal::AllOut).is_empty());
+    fn every_tucked_app_hides_bar_the_opened_one() {
+        let settings = settings_with(&[("a", Section::Hidden), ("b", Section::AlwaysHidden), ("c", Section::Shown)]);
+        assert_eq!(apps_to_hide(&settings, None), set(&["a", "b"]));
+        assert_eq!(apps_to_hide(&settings, Some("b")), set(&["a"]));
+        assert_eq!(apps_to_hide(&settings, Some("c")), set(&["a", "b"]));
+    }
+
+    #[test]
+    fn option_click_adds_never_show_apps() {
+        assert!(PanelScope::for_click(false).includes(Section::Hidden));
+        assert!(!PanelScope::for_click(false).includes(Section::AlwaysHidden));
+        assert!(PanelScope::for_click(true).includes(Section::AlwaysHidden));
+        assert!(!PanelScope::All.includes(Section::Shown));
+    }
+
+    #[test]
+    fn items_follow_the_saved_order_then_names() {
+        let mut items = vec![("z", "Zed"), ("b", "beta"), ("a", "Alpha"), ("c", "Gamma")];
+        let order = vec!["c".to_string(), "z".to_string()];
+        sort_by_order(&mut items, &order, |item| item.0, |item| item.1.to_string());
+        assert_eq!(items.iter().map(|item| item.0).collect::<Vec<_>>(), vec!["c", "z", "a", "b"]);
+    }
+
+    #[test]
+    fn dragging_moves_one_item_and_keeps_the_rest() {
+        let ids = |list: &[&str]| list.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        let order = ids(&["x", "a", "b"]);
+        assert_eq!(moved(&order, &ids(&["a", "b", "c"]), 0, 2), ids(&["b", "c", "a", "x"]));
+        assert_eq!(moved(&order, &ids(&["a", "b", "c"]), 2, 0), ids(&["c", "a", "b", "x"]));
+        assert_eq!(moved(&[], &ids(&["a", "b"]), 1, 1), ids(&["a", "b"]));
+        assert_eq!(moved(&[], &ids(&["a"]), 5, 0), ids(&["a"]));
     }
 
     #[test]
     fn allow_list_keeps_every_other_running_app_and_mini_bar() {
-        let allowed = allow_list(&set(&["a", "c", "d"]), &set(&["a", "b"]), OWN).unwrap();
+        let allowed = allow_list(&set(&["a", "c", "d"]), &set(&[]), &set(&["a", "b"]), OWN).unwrap();
         assert_eq!(allowed, vec!["c".to_string(), "com.developedbyashu.minibar".to_string(), "d".to_string()]);
     }
 
     #[test]
     fn nothing_running_to_hide_means_no_hide() {
-        assert_eq!(allow_list(&set(&["c", "d"]), &set(&["a"]), OWN), None);
-        assert_eq!(allow_list(&set(&["c"]), &set(&[]), OWN), None);
+        assert_eq!(allow_list(&set(&["c", "d"]), &set(&["a", "x"]), &set(&["a"]), OWN), None);
+        assert_eq!(allow_list(&set(&["c"]), &set(&[]), &set(&[]), OWN), None);
+    }
+
+    #[test]
+    fn apps_starting_and_quitting_keep_the_same_list() {
+        let known = set(&["a", "b", "c", "x"]);
+        let to_hide = set(&["a"]);
+        let before = allow_list(&set(&["a", "b"]), &known, &to_hide, OWN);
+        let after_start = allow_list(&set(&["a", "b", "c"]), &known, &to_hide, OWN);
+        let after_quit = allow_list(&set(&["a"]), &known, &to_hide, OWN);
+        assert_eq!(before, after_start);
+        assert_eq!(before, after_quit);
+        assert!(!before.unwrap().contains(&"a".to_string()));
     }
 
     #[test]
     fn mini_bar_never_hides_itself() {
-        assert_eq!(allow_list(&set(&[OWN, "c"]), &set(&[OWN]), OWN), None);
-        let allowed = allow_list(&set(&[OWN, "a"]), &set(&[OWN, "a"]), OWN).unwrap();
+        assert_eq!(allow_list(&set(&[OWN, "c"]), &set(&[]), &set(&[OWN]), OWN), None);
+        let allowed = allow_list(&set(&[OWN, "a"]), &set(&[]), &set(&[OWN, "a"]), OWN).unwrap();
         assert_eq!(allowed, vec![OWN.to_string()]);
-    }
-
-    #[test]
-    fn clicks_move_between_states() {
-        assert_eq!(after_click(Reveal::Tucked, false), Reveal::HiddenOut);
-        assert_eq!(after_click(Reveal::HiddenOut, false), Reveal::Tucked);
-        assert_eq!(after_click(Reveal::Tucked, true), Reveal::AllOut);
-        assert_eq!(after_click(Reveal::HiddenOut, true), Reveal::AllOut);
-        assert_eq!(after_click(Reveal::AllOut, false), Reveal::Tucked);
-        assert_eq!(after_click(Reveal::AllOut, true), Reveal::Tucked);
     }
 
     #[test]
