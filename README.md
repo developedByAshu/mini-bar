@@ -1,8 +1,8 @@
-<p align="center">
-  <img src="docs/assets/icon.png" alt="Mini Bar app icon" width="128">
-</p>
+<h1 align="center">Mini Bar (Menu Bar Organizer)</h1>
 
-<h1 align="center">Mini Bar</h1>
+<p align="center">
+  <img src="docs/assets/banner.png" alt="Mini Bar tucks menu bar icons away behind one small icon on a Mac" width="860">
+</p>
 
 <p align="center">
   Tuck menu bar icons away behind one small icon. A free, light menu bar organizer for Mac.<br>
@@ -20,25 +20,28 @@
   <img src="https://img.shields.io/badge/licence-GPL--3.0-16A34A" alt="GPL-3.0 licence">
 </p>
 
-<p align="center">
-  <img src="docs/assets/hero.png" alt="Mini Bar settings: the Appearance page in dark mode and the About page in light mode" width="860">
-</p>
-
 <table align="center">
   <tr>
-    <td align="center" width="170"><h3>3</h3>choices for each app</td>
-    <td align="center" width="170"><h3>1 click</h3>to reveal what is tucked away</td>
-    <td align="center" width="170"><h3>5</h3>menu bar icon styles</td>
-    <td align="center" width="170"><h3>1</h3>connection, to GitHub for updates</td>
+    <td align="center" width="170"><h3>3 Choices</h3>For each app: Always show, Show on click or Never show</td>
+    <td align="center" width="170"><h3>0.0%</h3>CPU at idle</td>
+    <td align="center" width="170"><h3>22 MB</h3>RAM</td>
+    <td align="center" width="170"><h3>1</h3>Connection, to GitHub for updates</td>
   </tr>
 </table>
+
+## Why I built it
+
+A full menu bar hides the icons you need behind the notch. Mini Bar keeps the ones you pick in view and tucks the rest behind one small icon, a click away.
 
 ## Screenshots
 
 <table>
   <tr>
-    <td width="50%" align="center"><img src="docs/assets/settings-general.png" alt="General settings: open at login and update checks"><br><sub>Open at login, and choose how often to check for updates</sub></td>
+    <td width="50%" align="center"><img src="docs/assets/settings-appearance.png" alt="Appearance settings: theme, menu bar icon, Bar or List"><br><sub>Pick the icon, and a Bar or a List</sub></td>
     <td width="50%" align="center"><img src="docs/assets/settings-behaviour.png" alt="Behaviour settings: open on hover and how long an opened app stays out"><br><sub>Open on hover, and how long an opened app stays out</sub></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><img src="docs/assets/settings-general.png" width="50%" alt="General settings: open at login and update checks"><br><sub>Open at login, and how often to check for updates</sub></td>
   </tr>
 </table>
 
