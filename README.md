@@ -25,8 +25,9 @@ Tucks menu bar icons away behind one small icon. A free, light Mac app for macOS
   Never show apps stay hidden everywhere. With every app on the bar, a click on the fridge says
   "All apps are on the menu bar"; a right click still gives Settings and Quit.
 - **Right-click** opens Settings (⌘,) and Quit (⌘Q), the only way into Settings.
-- Mini Bar checks GitHub for a new release (daily by default) and installs it itself, after checking
-  its SHA-256.
+- Mini Bar checks GitHub for a new release (daily by default; Launch, Weekly, Monthly or Never in
+  Settings > General). It installs only a release whose checksums carry the developer's signature and
+  whose app is signed with the same certificate as yours, and it asks first: **Install** or **Later**.
 
 ## Install
 
@@ -34,6 +35,16 @@ Tucks menu bar icons away behind one small icon. A free, light Mac app for macOS
 2. Move **Mini Bar** to **Applications**. It must run from there: macOS 27 keeps an app's icon through a
    hide only for apps in Applications.
 3. Open it. To list exactly the apps that have menu bar icons, allow **Accessibility** when Settings asks.
+
+Later versions arrive through the update check, which asks before installing; you never replace the app
+by hand.
+
+## Privacy
+
+Mini Bar checks GitHub for updates (daily by default, asks before installing, can be set to Never).
+Only the app name is sent, as the User-Agent; GitHub sees your IP address, as any site you visit does.
+Nothing else leaves your Mac: your choices are stored only on this computer, and with Screen Recording on
+it captures only the icons it tucks away.
 
 ## Settings
 
@@ -59,6 +70,8 @@ an allow list keep their icons.
   app starts or quits.
 - Known limits: it is a private feature, so a macOS update can change it; while a hide is on, clicking
   the clock does nothing (measured by Icey); apps installed outside Applications may not keep their icon.
+- If Mini Bar ever hangs with icons hidden, `killall MiniBar MiniBarHelper` in Terminal ends both, and
+  every icon comes back.
 
 ## Build
 
@@ -66,13 +79,19 @@ an allow list keep their icons.
 ./mac/bundle.sh          # tests, then target/mac/MiniBar.app with the helper inside
 ```
 
+`bundle.sh` signs with the hardened runtime and the code signing certificate named by `MAC_SIGN_IDENTITY`
+(default "developedByAshu Code Signing") when the keychain has it, else ad hoc with a warning. Each
+release's `SHA256SUMS.txt` is signed with the release key and its signature committed as
+`signatures/<tag>.sig`; the updater skips a release until that file is there.
+
 `cargo run -p minibar-mac --example make_icon` redraws the app icon (`shared/assets/minibar.png`).
 `cargo run -p minibar-mac --example glyph_check -- <folder> <bundle id>...` checks icon capture on this Mac
 from the terminal (its own Screen Recording grant) and writes each glyph and a dark preview.
 
-Check mode, for testing without the mouse: `open MiniBar.app --env MINIBAR_CHECK=open:<bundle id>,quit`
-runs the steps two seconds apart; `settings:N` paints settings page N to `MINIBAR_CHECK_DIR`, and
-`MINIBAR_UPDATE_FEED` points the update check at another release feed. An open menu holds the app until
+Check mode, for testing without the mouse, works in debug builds only:
+`open MiniBar.app --env MINIBAR_CHECK=open:<bundle id>,quit` runs the steps two seconds apart;
+`settings:N` paints settings page N to `MINIBAR_CHECK_DIR` (default `~/Library/Caches/MiniBar/check`), and
+`MINIBAR_UPDATE_FEED` points the update check at another release feed on GitHub. An open menu holds the app until
 it closes, so steps after `click` wait for it.
 
 ## Licence
