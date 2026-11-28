@@ -1,99 +1,139 @@
-# Mini Bar
+<p align="center">
+  <img src="docs/assets/icon.png" alt="Mini Bar app icon" width="128">
+</p>
 
-Tucks menu bar icons away behind one small icon. A free, light Mac app for macOS 27, from the maker of
-[NetSpeedGauge](https://github.com/developedByAshu/net-speed-gauge) and [Juice Bar](https://github.com/developedByAshu/juice-bar).
+<h1 align="center">Mini Bar</h1>
 
-## How it works
+<p align="center">
+  Tuck menu bar icons away behind one small icon. A free, light menu bar organizer for Mac.<br>
+  <sub>From the maker of <a href="https://github.com/developedByAshu/net-speed-gauge">NetSpeedGauge</a> and <a href="https://github.com/developedByAshu/juice-bar">Juice Bar</a>.</sub>
+</p>
 
-- Pick a choice for each app in **Settings > Items**: **Always show**, **Show on click** or **Never show**.
-- **Click** the Mini Bar icon (a small fridge) to open the **Bar**, a slim strip of the Show on click apps
-  just under the menu bar, or the **List**, the same apps with their names (Settings > Behaviour).
-- **Option-click** adds the Never show apps.
-- With **Screen Recording** allowed (Settings > Items asks), the Bar and List show each app's own white
-  menu bar icon, captured from the bar while it is out (at launch, when you tuck an app away, and each
-  time you open one). Without it, they show the apps' Dock icons. Each person who installs Mini Bar
-  allows it themselves; macOS may ask to reopen Mini Bar after allowing.
-- Click an app there to open its menu: Mini Bar lets just that app back on the bar and presses its icon.
-  It hides again 10 seconds later (1, 2, 3, 5 up to 60 seconds, or never), once its menu is closed and the pointer
-  is off the bar. On a small screen it always hides again, after 10 seconds when set to never.
-- **Drag** the rows on the Items page to set the order; the Bar and the List both follow it.
-- Tucked away icons are never all put back at once: on a small screen macOS 27 folds icons away again
-  when too many are out.
-- **Show all icons on large screens** (Behaviour, off by default) keeps the Show on click apps on the bar
-  on a wide screen and tucks them into Mini Bar on a narrower one, such as a laptop away from its monitor.
-  The width is set by "Large screen from" (1600 pt by default; click the number to type one, such as 2560).
-  Never show apps stay hidden everywhere. With every app on the bar, a click on the fridge says
-  "All apps are on the menu bar"; a right click still gives Settings and Quit.
-- **Right-click** opens Settings (⌘,) and Quit (⌘Q), the only way into Settings.
-- Mini Bar checks GitHub for a new release (daily by default; Launch, Weekly, Monthly or Never in
-  Settings > General). It installs only a release whose checksums carry the developer's signature and
-  whose app is signed with the same certificate as yours, and it asks first: **Install** or **Later**.
+<p align="center">
+  <a href="https://github.com/developedByAshu/mini-bar/releases/latest"><img src="https://img.shields.io/badge/Download-2563EB?style=for-the-badge" alt="Download"></a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/github/v/release/developedByAshu/mini-bar?label=version" alt="Latest version">
+  <img src="https://img.shields.io/badge/Mac-Apple_silicon-2563EB" alt="Mac with Apple silicon">
+  <img src="https://img.shields.io/badge/macOS-27-2563EB" alt="macOS 27">
+  <img src="https://img.shields.io/badge/licence-GPL--3.0-16A34A" alt="GPL-3.0 licence">
+</p>
+
+<p align="center">
+  <img src="docs/assets/hero.png" alt="Mini Bar settings: the Appearance page in dark mode and the About page in light mode" width="860">
+</p>
+
+<table align="center">
+  <tr>
+    <td align="center" width="170"><h3>3</h3>choices for each app</td>
+    <td align="center" width="170"><h3>1 click</h3>to reveal what is tucked away</td>
+    <td align="center" width="170"><h3>5</h3>menu bar icon styles</td>
+    <td align="center" width="170"><h3>1</h3>connection, to GitHub for updates</td>
+  </tr>
+</table>
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%" align="center"><img src="docs/assets/settings-general.png" alt="General settings: open at login and update checks"><br><sub>Open at login, and choose how often to check for updates</sub></td>
+    <td width="50%" align="center"><img src="docs/assets/settings-behaviour.png" alt="Behaviour settings: open on hover and how long an opened app stays out"><br><sub>Open on hover, and how long an opened app stays out</sub></td>
+  </tr>
+</table>
+
+## What it does
+
+<table>
+  <tr>
+    <td valign="top" width="33%">
+      <b>Tuck away</b>
+      <ul>
+        <li>Each app is <b>Always show</b>, <b>Show on click</b> or <b>Never show</b></li>
+        <li>Drag apps in Settings to set their order</li>
+        <li>Can show every icon on a large screen and tuck them away on a laptop</li>
+      </ul>
+    </td>
+    <td valign="top" width="33%">
+      <b>Reveal</b>
+      <ul>
+        <li>Click the Mini Bar icon for a slim <b>Bar</b> of icons, or a <b>List</b> with names</li>
+        <li>Option-click to add the Never show apps</li>
+        <li>Click an app there to open its menu. It tucks away again after 10 seconds, or the time you pick</li>
+      </ul>
+    </td>
+    <td valign="top" width="33%">
+      <b>Settings</b>
+      <ul>
+        <li>Right-click the icon for Settings and Quit</li>
+        <li>Light, dark or same as your system</li>
+        <li>Bar, List and menu sizes</li>
+        <li>Open at login</li>
+        <li>Update check: daily by default, or Never</li>
+      </ul>
+    </td>
+  </tr>
+</table>
 
 ## Install
 
-1. Download `MiniBar-mac-arm64.zip` from the latest release and unzip it.
-2. Move **Mini Bar** to **Applications**. It must run from there: macOS 27 keeps an app's icon through a
-   hide only for apps in Applications.
-3. Open it. To list exactly the apps that have menu bar icons, allow **Accessibility** when Settings asks.
+1. Download `MiniBar-mac-arm64.zip` from [Releases](https://github.com/developedByAshu/mini-bar/releases/latest) and unzip it.
+2. Move **Mini Bar** to **Applications**, then open it. It must run from there to keep its own icon on the bar.
+3. macOS blocks it the first time. Open **System Settings**, **Privacy & Security**, choose **Open Anyway**, then open it again.
+4. Allow **Accessibility** and **Screen Recording** when Settings asks. Accessibility finds the apps that have menu bar icons. Screen Recording lets the Bar show each app's own menu bar icon instead of its Dock icon.
+5. To open it at login, turn on **Open at login** in Settings.
 
-Later versions arrive through the update check, which asks before installing; you never replace the app
-by hand.
+Updates come from this page. Mini Bar checks GitHub daily (choose how often in Settings, or **Never**), installs only a signed release, and asks before installing it.
+
+## Works on
+
+Tested on macOS 27 with Apple silicon. There is no version for Intel Macs. If something breaks, [open an issue](https://github.com/developedByAshu/mini-bar/issues).
+
+<details>
+<summary><b>Icons stuck hidden?</b></summary>
+<br>Run this in Terminal. It ends Mini Bar, and every icon comes back.
+
+```
+killall MiniBar MiniBarHelper
+```
+</details>
 
 ## Privacy
 
-Mini Bar checks GitHub for updates (daily by default, asks before installing, can be set to Never).
-Only the app name is sent, as the User-Agent; GitHub sees your IP address, as any site you visit does.
-Nothing else leaves your Mac: your choices are stored only on this computer, and with Screen Recording on
-it captures only the icons it tucks away.
+- The only connection is the update check to GitHub: daily by default, set in Settings, or **Never**. It always asks before installing.
+- That check sends only the app's name. GitHub sees your IP address, as any website does.
+- Your choices are stored only on your Mac. No account, tracking, ads or server of mine.
+- With Screen Recording on, it captures only the icons it tucks away.
+- The code is all here, so you can check it yourself or ask an AI to.
 
-## Settings
+## Common questions
 
-| # | Page | What is there |
-|---|---|---|
-| 1 | General | Open at login, update checks and Check now |
-| 2 | Items | Every menu bar app and its section, in your order |
-| 3 | Appearance | Window theme (same as system, light, dark), the icon (Mini Bar, Dots, Eye, Stack, Dot), Bar, List and right-click menu sizes |
-| 4 | Behaviour | Bar or List, open on hover, how long an opened app stays out, keep windows on top, show all icons on large screens, large screen width, Reset settings only, Reset all |
-| 5 | About | Version, privacy, developer |
+<details>
+<summary><b>How do I hide menu bar icons on macOS 27?</b></summary>
+<br>Right-click the Mini Bar icon, choose <b>Settings</b>, then <b>Items</b>, and set an app to <b>Show on click</b> or <b>Never show</b>.
+</details>
 
-## How hiding works on macOS 27
+<details>
+<summary><b>How do I get to a hidden app's menu?</b></summary>
+<br>Click the Mini Bar icon, then click the app in the Bar or List. Its menu opens.
+</details>
 
-macOS 27 draws every menu bar icon inside its own MenuBarAgent, so the divider trick older hiders used
-(a very wide spacer item) no longer hides anything. Mini Bar uses MenuBarAgent's assessment mode instead,
-the private feature Ice's maintained forks (Thaw, Barometer, Icey) found: while it is on, only the apps on
-an allow list keep their icons.
+<details>
+<summary><b>Why does it need Screen Recording?</b></summary>
+<br>Only to show each app's real menu bar icon in the Bar and List. Without it, Mini Bar shows the apps' Dock icons instead.
+</details>
 
-- A small helper inside the app (`MiniBarHelper`) holds the hide, because the app that holds one loses its
-  own icon. Mini Bar talks to it over a pipe; if Mini Bar quits or crashes, the pipe closes and every
-  icon comes back.
-- The allow list is every running app except the ones you tucked away, so it is sent again whenever an
-  app starts or quits.
-- Known limits: it is a private feature, so a macOS update can change it; while a hide is on, clicking
-  the clock does nothing (measured by Icey); apps installed outside Applications may not keep their icon.
-- If Mini Bar ever hangs with icons hidden, `killall MiniBar MiniBarHelper` in Terminal ends both, and
-  every icon comes back.
+## Build it yourself
 
-## Build
+<details>
+<summary><b>Build from source</b></summary>
+<br>On a Mac with Apple silicon you need Rust and the Xcode command line tools. This runs the tests and builds <code>target/mac/MiniBar.app</code>:
 
-```sh
-./mac/bundle.sh          # tests, then target/mac/MiniBar.app with the helper inside
 ```
-
-`bundle.sh` signs with the hardened runtime and the code signing certificate named by `MAC_SIGN_IDENTITY`
-(default "developedByAshu Code Signing") when the keychain has it, else ad hoc with a warning. Each
-release's `SHA256SUMS.txt` is signed with the release key and its signature committed as
-`signatures/<tag>.sig`; the updater skips a release until that file is there.
-
-`cargo run -p minibar-mac --example make_icon` redraws the app icon (`shared/assets/minibar.png`).
-`cargo run -p minibar-mac --example glyph_check -- <folder> <bundle id>...` checks icon capture on this Mac
-from the terminal (its own Screen Recording grant) and writes each glyph and a dark preview.
-
-Check mode, for testing without the mouse, works in debug builds only:
-`open MiniBar.app --env MINIBAR_CHECK=open:<bundle id>,quit` runs the steps two seconds apart;
-`settings:N` paints settings page N to `MINIBAR_CHECK_DIR` (default `~/Library/Caches/MiniBar/check`), and
-`MINIBAR_UPDATE_FEED` points the update check at another release feed on GitHub. An open menu holds the app until
-it closes, so steps after `click` wait for it.
+./mac/bundle.sh
+```
+</details>
 
 ## Licence
 
-GPL-3.0. The assessment mode approach is adapted from Icey, Barometer and Thaw, all GPL-3.0.
+[GPL-3.0](LICENSE). The hiding approach is adapted from Icey, Barometer and Thaw, all GPL-3.0.
