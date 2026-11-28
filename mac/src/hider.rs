@@ -49,8 +49,12 @@ impl Hider {
         if sent {
             self.last = Some(order);
         } else {
-            // The helper died: start a fresh one next time.
-            self.child = None;
+            // The helper died: reap it, so it does not stay behind as a zombie, and start a fresh one next time.
+            if let Some((mut child, stdin)) = self.child.take() {
+                drop(stdin);
+                let _ = child.kill();
+                let _ = child.wait();
+            }
             self.last = None;
         }
     }
