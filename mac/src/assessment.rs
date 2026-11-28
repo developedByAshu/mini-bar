@@ -2,6 +2,7 @@
 //! MenuBarClientCore framework. See `helper_main.rs` for why it runs in its own process.
 
 use block2::RcBlock;
+use minibar_shared::rules::is_plain_bundle_id;
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{msg_send, sel, MainThreadMarker};
@@ -32,7 +33,8 @@ pub enum Order {
     Show,
 }
 
-/// Reads one line of the pipe. Unknown lines are ignored.
+/// Reads one line of the pipe. Unknown lines are ignored, and so are ids with anything but letters,
+/// digits, dots and hyphens.
 pub fn parse_order(line: &str) -> Option<Order> {
     let line = line.trim();
     if line == "show" {
@@ -42,7 +44,7 @@ pub fn parse_order(line: &str) -> Option<Order> {
     if !ids.is_empty() && !ids.starts_with(' ') {
         return None;
     }
-    Some(Order::Hide(ids.split(',').map(str::trim).filter(|id| !id.is_empty()).map(String::from).collect()))
+    Some(Order::Hide(ids.split(',').map(str::trim).filter(|id| is_plain_bundle_id(id)).map(String::from).collect()))
 }
 
 fn classes() -> Option<(&'static AnyClass, &'static AnyClass)> {

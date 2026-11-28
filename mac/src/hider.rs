@@ -1,5 +1,6 @@
 //! The app's side of hiding: starts the helper (see `helper_main.rs`) and sends it orders.
 
+use minibar_shared::rules::is_plain_bundle_id;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -54,7 +55,8 @@ impl Hider {
     /// Hides every app's icons except the allowed ones, or shows everything when `allowed` is None.
     pub fn apply(&mut self, allowed: Option<Vec<String>>) {
         match allowed {
-            Some(ids) => self.send(format!("hide {}", ids.join(","))),
+            // Only plain ids go down the pipe, so a stray comma, space or new line cannot change the order.
+            Some(ids) => self.send(format!("hide {}", ids.into_iter().filter(|id| is_plain_bundle_id(id)).collect::<Vec<_>>().join(","))),
             // Nothing to hide: only tell a running helper, never start one for it.
             None if self.child.is_some() => self.send("show".to_string()),
             None => {}

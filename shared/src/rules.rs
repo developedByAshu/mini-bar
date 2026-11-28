@@ -85,6 +85,11 @@ pub fn allow_list(running: &BTreeSet<String>, known: &BTreeSet<String>, to_hide:
     Some(allowed.into_iter().collect())
 }
 
+/// Returns true when a bundle id is safe to send to the helper: only letters, digits, dots and hyphens.
+pub fn is_plain_bundle_id(id: &str) -> bool {
+    !id.is_empty() && id.chars().all(|character| character.is_ascii_alphanumeric() || character == '.' || character == '-')
+}
+
 /// Returns true when the screen holding the menu bar is at least the "Large screen from" width.
 pub fn is_large_screen(screen_width: f64, settings: &Settings) -> bool {
     screen_width >= f64::from(settings.small_screen_points)
