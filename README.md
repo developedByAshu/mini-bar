@@ -6,10 +6,21 @@ Tucks menu bar icons away behind one small icon. A free, light Mac app for macOS
 ## How it works
 
 - Pick a choice for each app in **Settings > Items**: **Always show**, **Show on click** or **Never show**.
-- **Click** the Mini Bar icon (a small fridge) to bring the Show on click icons out. Click again to tuck them away.
-- **Option-click** brings the Never show icons out too.
+- **Click** the Mini Bar icon (a small fridge) to open the **Bar**, a slim strip of the Show on click apps
+  just under the menu bar, or the **List**, the same apps with their names (Settings > Behaviour).
+- **Option-click** adds the Never show apps.
+- With **Screen Recording** allowed (Settings > Items asks), the Bar and List show each app's own white
+  menu bar icon, captured from the bar while it is out (at launch, when you tuck an app away, and each
+  time you open one). Without it, they show the apps' Dock icons. Each person who installs Mini Bar
+  allows it themselves; macOS may ask to reopen Mini Bar after allowing.
+- Click an app there to open its menu: Mini Bar lets just that app back on the bar and presses its icon.
+  It hides again 10 seconds later (0 to 60, or never), once its menu is closed and the pointer is off the bar.
+- **Drag** the rows on the Items page to set the order; the Bar and the List both follow it.
+- Tucked away icons are never all put back at once: on a small screen macOS 27 folds icons away again
+  when too many are out.
 - **Right-click** opens Settings (⌘,) and Quit (⌘Q), the only way into Settings.
-- Icons tuck themselves away again after 10 seconds (0 to 60, or never), and at once on a small screen.
+- Mini Bar checks GitHub for a new release (daily by default) and installs it itself, after checking
+  its SHA-256.
 
 ## Install
 
@@ -22,10 +33,10 @@ Tucks menu bar icons away behind one small icon. A free, light Mac app for macOS
 
 | # | Page | What is there |
 |---|---|---|
-| 1 | General | Open at login, how long icons stay out, show on hover |
-| 2 | Items | Every menu bar app and its section |
-| 3 | Appearance | The icon (Mini Bar, Dots, Eye, Stack, Dot) and the menu text size |
-| 4 | Behaviour | Auto-hide on small screens and the width that counts as small, Reset all |
+| 1 | General | Open at login, update checks and Check now |
+| 2 | Items | Every menu bar app and its section, in your order |
+| 3 | Appearance | Window theme (same as system, light, dark), the icon (Mini Bar, Dots, Eye, Stack, Dot), Bar, List and right-click menu sizes |
+| 4 | Behaviour | Bar or List, open on hover, how long an opened app stays out, keep windows on top, auto-hide on small screens, Reset settings only, Reset all |
 | 5 | About | Version, privacy, developer |
 
 ## How hiding works on macOS 27
@@ -49,8 +60,14 @@ an allow list keep their icons.
 ./mac/bundle.sh          # tests, then target/mac/MiniBar.app with the helper inside
 ```
 
-Check mode, for testing without the mouse: `open MiniBar.app --env MINIBAR_CHECK=click,option,click,quit`
-runs the steps two seconds apart; `settings:N` paints settings page N to `MINIBAR_CHECK_DIR`.
+`cargo run -p minibar-mac --example make_icon` redraws the app icon (`shared/assets/minibar.png`).
+`cargo run -p minibar-mac --example glyph_check -- <folder> <bundle id>...` checks icon capture on this Mac
+from the terminal (its own Screen Recording grant) and writes each glyph and a dark preview.
+
+Check mode, for testing without the mouse: `open MiniBar.app --env MINIBAR_CHECK=open:<bundle id>,quit`
+runs the steps two seconds apart; `settings:N` paints settings page N to `MINIBAR_CHECK_DIR`, and
+`MINIBAR_UPDATE_FEED` points the update check at another release feed. An open menu holds the app until
+it closes, so steps after `click` wait for it.
 
 ## Licence
 

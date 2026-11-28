@@ -2,13 +2,13 @@
 //! bar's light, dark and tinted looks for free. The fridge door is shut while icons are tucked away
 //! and open, with its shelves, while they are out.
 
-use crate::delegate::{delegate, main_thread};
+use crate::delegate::main_thread;
 use block2::RcBlock;
 use minibar_shared::icon::IconStyle;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool};
-use objc2::{define_class, msg_send, sel, AnyThread, MainThreadOnly};
-use objc2_app_kit::{NSAutoresizingMaskOptions, NSColor, NSEvent, NSEventMask, NSImage, NSImageSymbolConfiguration, NSStatusBar, NSStatusItem, NSTrackingArea, NSTrackingAreaOptions, NSVariableStatusItemLength, NSView};
+use objc2::{define_class, msg_send, AnyThread, MainThreadOnly};
+use objc2_app_kit::{NSAutoresizingMaskOptions, NSColor, NSEvent, NSImage, NSImageSymbolConfiguration, NSStatusBar, NSStatusItem, NSTrackingArea, NSTrackingAreaOptions, NSVariableStatusItemLength, NSView};
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
 /// Point size of the drawn fridge.
@@ -52,19 +52,12 @@ define_class!(
     }
 );
 
-/// Sends the button's left and right clicks to the delegate, and watches the pointer resting on it.
+/// Watches the pointer resting on the icon. Clicks need no action: the menu is on the item, so both
+/// buttons open it, and it picks what to show as it opens.
 pub fn watch_clicks_and_hover(item: &NSStatusItem) {
     let Some(button) = item.button(main_thread()) else {
         return;
     };
-    let target = delegate();
-    let target: &AnyObject = target.as_ref();
-    // SAFETY: the delegate lives for the whole app and answers iconClicked:.
-    unsafe {
-        button.setTarget(Some(target));
-        button.setAction(Some(sel!(iconClicked:)));
-    }
-    button.sendActionOn(NSEventMask::LeftMouseUp | NSEventMask::RightMouseUp);
     let this = IconHoverView::alloc(main_thread()).set_ivars(());
     // SAFETY: initWithFrame: is NSView's designated initialiser.
     let view: Retained<IconHoverView> = unsafe { msg_send![super(this), initWithFrame: button.bounds()] };
@@ -77,7 +70,7 @@ pub fn watch_clicks_and_hover(item: &NSStatusItem) {
     button.addSubview(&view);
 }
 
-/// Redraws the icon for its style and state. `is_empty` (nothing placed yet) gets its own tooltip.
+/// Redraws the icon for its style and state.
 pub fn update_status_icon(item: &NSStatusItem, style: IconStyle, is_open: bool, is_empty: bool) {
     let Some(button) = item.button(main_thread()) else {
         return;
@@ -85,12 +78,9 @@ pub fn update_status_icon(item: &NSStatusItem, style: IconStyle, is_open: bool, 
     if let Some(image) = icon_image(style, is_open) {
         button.setImage(Some(&image));
     }
-    let tip = match (is_empty, is_open) {
-        (true, _) => "Mini Bar: choose icons to tuck away in Settings (right-click)",
-        (false, true) => "Mini Bar: click to tuck icons away",
-        (false, false) => "Mini Bar: click to show hidden icons, Option-click for all",
-    };
-    button.setToolTip(Some(&NSString::from_str(tip)));
+    // No tooltip, as in Juice Bar: it would cover the Bar or List that a hover or click opens.
+    let _ = is_empty;
+    button.setToolTip(None);
 }
 
 /// Returns the image for a style: the drawn fridge, or the style's SF Symbol.

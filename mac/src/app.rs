@@ -1,32 +1,67 @@
-//! The app's state: the Mini Bar icon, what is out on the bar, and the settings. Every change to
-//! either ends in `sync_hide`, which turns them into one order for the helper.
+//! The app's state: the Mini Bar icon, the app opened from the Bar or List, and the settings. Every
+//! change to either ends in `sync_hide`, which turns them into one order for the helper.
+//!
+//! The tucked away apps stay hidden the whole time: on a small screen macOS 27 folds icons away again
+//! when too many are out, so they are never all put back. A click opens the Bar or the List instead;
+//! picking an app there lets just that app back for a moment and presses its icon, so its menu opens.
 
-use crate::apps::{running_ids, OWN_ID};
+use crate::apps::{has_open_menu, installed_app_ids, press_menu_bar_item, right_click_menu_bar_item, running_apps_among, running_ids, running_ui_ids, OWN_ID};
 use crate::delegate::{current_event_asks_for_menu, current_event_has_option, delegate, main_thread, start_timer, watch_system_events};
 use crate::hider::Hider;
-use crate::{menu_ui, settings_ui, status_icon};
-use minibar_shared::rules::{after_click, allow_list, apps_to_hide, is_small_screen, rehide_after, Reveal};
-use minibar_shared::settings::Settings;
+use crate::reveal_ui::{self, PanelItem};
+use crate::{glyphs, menu_ui, settings_ui, status_icon, theme, updater};
+use minibar_shared::rules::{allow_list, apps_to_hide, is_small_screen, rehide_after, sort_by_order, PanelScope};
+use minibar_shared::settings::{Settings, ShowAs};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::sel;
 use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSEvent, NSMenu, NSScreen, NSStatusItem};
 use objc2_foundation::{NSRect, NSTimer};
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 
 const HOVER_DELAY_SECONDS: f64 = 0.45;
-/// When the re-hide time comes while the pointer is on the menu bar (say, in a shown app's menu), it
+/// When the re-hide time comes while the pointer is on the menu bar (say, in the opened app's menu), it
 /// waits this much longer instead of pulling the icon away from under the pointer.
 const REHIDE_RETRY_SECONDS: f64 = 3.0;
 /// The menu bar's height, measured from the top of its screen, for "is the pointer on the bar".
 const MENU_BAR_REACH: f64 = 40.0;
+/// How long macOS takes to draw an icon it has just let back, before it can be pressed (Icey waits 0.4
+/// to 0.6 s). One more try follows if the first press finds nothing.
+const PRESS_DELAY_SECONDS: f64 = 0.6;
+const PRESS_TRIES: u8 = 2;
+
+/// What the Mini Bar menu holds when it next opens.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum MenuKind {
+    /// Settings and Quit, from a right click.
+    Settings,
+    /// The Bar or the List, from a left click.
+    Panel(PanelScope),
+}
 
 struct App {
     status_item: Retained<NSStatusItem>,
     menu: Retained<NSMenu>,
     settings: Settings,
-    reveal: Reveal,
+    /// What the next opening holds when it is not a click's to decide (hover, check mode).
+    forced_kind: Option<MenuKind>,
+    is_panel_open: bool,
+    /// True from the click that opens a menu until that menu closes.
+    is_menu_open: bool,
+    /// The app picked in the Bar or List, opened once the panel has closed.
+    pending_pick: Option<(String, bool)>,
+    /// The opened app was picked with a right click, so its right-click menu is opened.
+    opened_by_right: bool,
+    /// The app let back on the bar for its menu, if any.
+    opened: Option<String>,
+    press_tries_left: u8,
     hider: Hider,
+    /// Every app the hide may allow: the installed ones and every app seen running. It only grows, so
+    /// apps starting and quitting leave the hide as it is.
+    known: BTreeSet<String>,
+    /// Waits a moment after an app starts or quits, so a burst of them makes one update.
+    apps_timer: Option<Retained<NSTimer>>,
     rehide_timer: Option<Retained<NSTimer>>,
     hover_timer: Option<Retained<NSTimer>>,
     /// Steps left in check mode (MINIBAR_CHECK), oldest first.
@@ -54,24 +89,62 @@ pub fn run() {
 pub fn finish_startup() {
     crate::startup::refresh_path();
     let settings = Settings::load();
+    theme::set_theme_choice(settings.window_theme);
     let status_item = status_icon::create_status_icon(settings.icon_style);
     status_icon::watch_clicks_and_hover(&status_item);
     let menu = NSMenu::new(main_thread());
     menu.setDelegate(Some(ProtocolObject::from_ref(&*delegate())));
+    // The menu stays on the item, as Juice Bar's does, so every click opens it natively; what it holds is
+    // decided as it opens.
+    status_item.setMenu(Some(&menu));
     let check_steps = check_steps_from_env();
     APP.with(|cell| {
-        *cell.borrow_mut() = Some(App { status_item, menu, settings, reveal: Reveal::Tucked, hider: Hider::default(), rehide_timer: None, hover_timer: None, check_steps });
+        *cell.borrow_mut() = Some(App {
+            status_item,
+            menu,
+            settings,
+            forced_kind: None,
+            is_panel_open: false,
+            is_menu_open: false,
+            pending_pick: None,
+            opened_by_right: false,
+            opened: None,
+            press_tries_left: 0,
+            hider: Hider::default(),
+            known: installed_app_ids(),
+            apps_timer: None,
+            rehide_timer: None,
+            hover_timer: None,
+            check_steps,
+        });
     });
-    with_app(sync_hide);
+    // The icons are all still out at launch: their glyphs are captured before the hide starts.
+    let tucked = with_app(|app| tucked_ids(&app.settings)).unwrap_or_default();
+    glyphs::capture_then(&tucked, &BTreeSet::new(), Box::new(|| {
+        with_app(sync_hide);
+    }));
     watch_system_events();
     start_check_if_asked();
+    updater::on_launch();
+}
+
+/// Returns the running apps set to Show on click or Never show.
+fn tucked_ids(settings: &Settings) -> Vec<String> {
+    let running = running_ids();
+    settings.sections.keys().filter(|id| running.contains(*id)).cloned().collect()
 }
 
 /// Sends the helper the hide for the current state and redraws the icon. Runs after every change.
 fn sync_hide(app: &mut App) {
-    let to_hide = apps_to_hide(&app.settings, app.reveal);
-    app.hider.apply(allow_list(&running_ids(), &to_hide, OWN_ID));
-    let is_open = app.reveal != Reveal::Tucked;
+    let to_hide = apps_to_hide(&app.settings, app.opened.as_deref());
+    let running = running_ui_ids();
+    app.known.extend(running.iter().cloned());
+    app.hider.apply(allow_list(&running, &app.known, &to_hide, OWN_ID));
+    refresh_icon(app);
+}
+
+fn refresh_icon(app: &App) {
+    let is_open = app.is_panel_open || app.opened.is_some();
     status_icon::update_status_icon(&app.status_item, app.settings.icon_style, is_open, app.settings.sections.is_empty());
 }
 
@@ -86,16 +159,55 @@ fn cancel_timer(timer: &mut Option<Retained<NSTimer>>) {
     }
 }
 
-/// Moves to a state, and starts the re-hide wait when something is out.
-fn set_reveal(app: &mut App, reveal: Reveal) {
-    app.reveal = reveal;
+/// Tucks the opened app away again.
+fn close_opened(app: &mut App) {
     cancel_timer(&mut app.rehide_timer);
-    if reveal != Reveal::Tucked {
-        if let Some(seconds) = rehide_after(&app.settings, is_on_small_screen(app)) {
-            app.rehide_timer = Some(start_timer(f64::from(seconds), sel!(rehide:), false));
-        }
+    app.press_tries_left = 0;
+    if app.opened.take().is_some() {
+        sync_hide(app);
     }
+}
+
+/// Lets one tucked away app back on the bar, then presses its icon once macOS has drawn it.
+fn open_app(app: &mut App, bundle_id: String, is_right: bool) {
+    app.opened_by_right = is_right;
+    cancel_timer(&mut app.rehide_timer);
+    app.opened = Some(bundle_id);
+    app.press_tries_left = PRESS_TRIES;
     sync_hide(app);
+    start_timer(PRESS_DELAY_SECONDS, sel!(pressOpened:), false);
+    if let Some(seconds) = rehide_after(&app.settings, is_on_small_screen(app)) {
+        app.rehide_timer = Some(start_timer(f64::from(seconds), sel!(rehide:), false));
+    }
+}
+
+/// Captures the opened app's icon while it is on the bar (so its glyph is fresh), then presses it.
+pub fn on_press_opened() {
+    let Some(Some((id, hidden))) = with_app(|app| app.opened.clone().filter(|_| app.press_tries_left > 0).map(|id| (id, apps_to_hide(&app.settings, app.opened.as_deref())))) else {
+        return;
+    };
+    let ids = [id.clone()];
+    glyphs::capture_then(&ids, &hidden, Box::new(move || press_opened(&id)));
+}
+
+/// Presses the opened app's icon, trying once more a moment later if macOS has not drawn it yet.
+fn press_opened(id: &str) {
+    if with_app(|app| app.opened.as_deref() == Some(id) && app.press_tries_left > 0) != Some(true) {
+        return;
+    }
+    let is_right = with_app(|app| app.opened_by_right).unwrap_or(false);
+    let pressed = if is_right { right_click_menu_bar_item(id) } else { press_menu_bar_item(id) };
+    with_app(|app| {
+        app.press_tries_left = app.press_tries_left.saturating_sub(1);
+        if !pressed && app.press_tries_left > 0 {
+            start_timer(PRESS_DELAY_SECONDS, sel!(pressOpened:), false);
+        } else {
+            app.press_tries_left = 0;
+        }
+    });
+    if std::env::var_os("MINIBAR_CHECK").is_some() {
+        eprintln!("check: pressed {id}: {pressed}");
+    }
 }
 
 /// Returns the width of the screen holding the menu bar item, or the main screen's.
@@ -109,45 +221,95 @@ fn is_on_small_screen(app: &App) -> bool {
     screen_width(app).is_some_and(|width| is_small_screen(width, &app.settings))
 }
 
-/// A left click only shows or tucks away the Show on click apps (Never show ones too with Option); with
-/// nothing tucked away it does nothing. A right or Control click opens Settings and Quit, the one way to
-/// Settings. The button sends its action on mouse up only, so opening the menu from here is safe.
-pub fn on_icon_clicked() {
-    with_app(|app| cancel_timer(&mut app.hover_timer));
-    if current_event_asks_for_menu() {
-        open_item_menu();
-        return;
+/// Opens the Bar or List without a click (hover, check mode), unless nothing is set to hide.
+fn open_panel(scope: PanelScope) {
+    if with_app(|app| !app.settings.sections.is_empty()) == Some(true) {
+        open_menu(MenuKind::Panel(scope));
     }
-    let is_option = current_event_has_option();
+}
+
+/// Opens the item's menu as `kind` without a click on it.
+fn open_menu(kind: MenuKind) {
+    let Some(item) = with_app(|app| {
+        app.forced_kind = Some(kind);
+        app.status_item.clone()
+    }) else {
+        return;
+    };
+    if let Some(button) = item.button(main_thread()) {
+        // SAFETY: a nil sender is allowed, and the button stays alive through the call.
+        unsafe { button.performClick(None) };
+    }
+}
+
+/// Fills the menu just before it opens. A right or Control click gets Settings and Quit, the one way to
+/// Settings; a click gets the Bar or List of the Show on click apps, and an Option-click the Never show
+/// ones too. With nothing set to hide, a click leaves the menu empty, and an empty menu does not open.
+pub fn on_menu_opening(menu: &NSMenu) {
+    let Some((kind, settings)) = with_app(|app| {
+        cancel_timer(&mut app.hover_timer);
+        let kind = app.forced_kind.take().unwrap_or_else(|| {
+            if current_event_asks_for_menu() {
+                MenuKind::Settings
+            } else {
+                MenuKind::Panel(PanelScope::for_click(current_event_has_option()))
+            }
+        });
+        if matches!(kind, MenuKind::Panel(_)) {
+            close_opened(app);
+        }
+        (kind, app.settings.clone())
+    }) else {
+        return;
+    };
+    if std::env::var_os("MINIBAR_CHECK").is_some() {
+        eprintln!("check: menu opening as {kind:?}");
+    }
+    let is_panel = matches!(kind, MenuKind::Panel(_));
+    match kind {
+        MenuKind::Settings => menu_ui::show_menu(menu, settings.menu_font_points),
+        MenuKind::Panel(_) if settings.sections.is_empty() => {
+            menu.removeAllItems();
+            return;
+        }
+        MenuKind::Panel(scope) => {
+            let ids: Vec<String> = settings.sections.iter().filter(|(_, section)| scope.includes(**section)).map(|(id, _)| id.clone()).collect();
+            let mut items: Vec<PanelItem> = running_apps_among(&ids).into_iter().map(|app| PanelItem { glyph: glyphs::glyph_for(&app.bundle_id), bundle_id: app.bundle_id, name: app.name, icon: app.icon }).collect();
+            sort_by_order(&mut items, &settings.order, |item| &item.bundle_id, |item| item.name.clone());
+            let is_list = settings.show_as == ShowAs::List;
+            let points = if is_list { settings.list_points } else { settings.bar_points };
+            reveal_ui::show_panel(menu, items, is_list, points);
+        }
+    }
     with_app(|app| {
-        if !app.settings.sections.is_empty() {
-            let next = after_click(app.reveal, is_option);
-            set_reveal(app, next);
+        app.pending_pick = None;
+        app.is_menu_open = true;
+        app.is_panel_open = is_panel;
+        refresh_icon(app);
+    });
+}
+
+/// The menu closed, by a pick, Escape or a click outside: opens the picked app, if any.
+pub fn on_menu_closed() {
+    if std::env::var_os("MINIBAR_CHECK").is_some() {
+        eprintln!("check: menu closed");
+    }
+    with_app(|app| {
+        app.is_menu_open = false;
+        app.is_panel_open = false;
+        match app.pending_pick.take() {
+            Some((id, is_right)) => open_app(app, id, is_right),
+            None => refresh_icon(app),
         }
     });
 }
 
-/// Opens the menu from the item for a right click (mouse up), as Juice Bar and NetSpeedGauge do.
-pub fn open_item_menu() {
-    let Some((item, menu)) = with_app(|app| (app.status_item.clone(), app.menu.clone())) else {
-        return;
-    };
-    let Some(button) = item.button(main_thread()) else {
-        return;
-    };
-    item.setMenu(Some(&menu));
-    // SAFETY: a nil sender is allowed, and the button stays alive through the call.
-    unsafe { button.performClick(None) };
-    item.setMenu(None);
+/// Remembers the app picked in the Bar or List; it opens once the menu has closed.
+pub fn on_panel_pick(bundle_id: String, is_right: bool) {
+    with_app(|app| app.pending_pick = Some((bundle_id, is_right)));
 }
 
-/// Fills the right-click menu just before it opens.
-pub fn on_menu_opening(menu: &NSMenu) {
-    let points = with_app(|app| app.settings.menu_font_points).unwrap_or(minibar_shared::settings::MENU_FONT_POINTS_DEFAULT);
-    menu_ui::show_menu(menu, points);
-}
-
-/// Checks whether the pointer is on a menu bar, where a shown app's menu may be open.
+/// Checks whether the pointer is on a menu bar, where the opened app's menu may be open.
 fn is_pointer_on_menu_bar() -> bool {
     let point = NSEvent::mouseLocation();
     NSScreen::screens(main_thread()).iter().any(|screen| {
@@ -157,14 +319,16 @@ fn is_pointer_on_menu_bar() -> bool {
     })
 }
 
-/// Tucks icons away when the re-hide time comes, unless the pointer is still on the bar.
+/// Tucks the opened app away when the re-hide time comes, unless the pointer is still on the bar or the
+/// app's menu is still open.
 pub fn on_rehide_timer() {
     with_app(|app| {
         app.rehide_timer = None;
-        if is_pointer_on_menu_bar() {
+        let is_in_use = is_pointer_on_menu_bar() || app.opened.as_deref().is_some_and(has_open_menu);
+        if is_in_use {
             app.rehide_timer = Some(start_timer(REHIDE_RETRY_SECONDS, sel!(rehide:), false));
         } else {
-            set_reveal(app, Reveal::Tucked);
+            close_opened(app);
         }
     });
 }
@@ -173,7 +337,7 @@ pub fn on_rehide_timer() {
 pub fn on_icon_enter() {
     with_app(|app| {
         cancel_timer(&mut app.hover_timer);
-        if app.settings.shows_on_hover && app.reveal == Reveal::Tucked && !app.settings.sections.is_empty() {
+        if app.settings.shows_on_hover && !app.is_panel_open && app.opened.is_none() && !app.settings.sections.is_empty() {
             app.hover_timer = Some(start_timer(HOVER_DELAY_SECONDS, sel!(hoverFired:), false));
         }
     });
@@ -183,28 +347,44 @@ pub fn on_icon_exit() {
     with_app(|app| cancel_timer(&mut app.hover_timer));
 }
 
-/// Shows the Hidden apps once the pointer has rested on the icon.
+/// Opens the Bar or List once the pointer has rested on the icon.
 pub fn on_hover_fired() {
-    with_app(|app| {
+    let is_idle = with_app(|app| {
         app.hover_timer = None;
-        if app.reveal == Reveal::Tucked {
-            set_reveal(app, Reveal::HiddenOut);
-        }
+        !app.is_panel_open && app.opened.is_none()
     });
+    if is_idle == Some(true) {
+        open_panel(PanelScope::OnClick);
+    }
 }
 
-/// A display came or went, or changed size: on a small screen, tuck everything away at once.
+/// A display came or went, or changed size: on a small screen, tuck the opened app away at once.
 pub fn on_screens_changed() {
     with_app(|app| {
-        if app.reveal != Reveal::Tucked && is_on_small_screen(app) {
-            set_reveal(app, Reveal::Tucked);
+        if app.opened.is_some() && is_on_small_screen(app) {
+            close_opened(app);
         }
     });
 }
 
-/// An app started or quit: the allow list must follow, or a newly started shown app would be hidden.
+/// Debounce for app starts and quits.
+const APPS_SETTLE_SECONDS: f64 = 0.3;
+
+/// An app started or quit. A new app the hide does not know yet must be allowed, or its icon would be
+/// hidden; a burst of changes is handled once, a moment later.
 pub fn on_apps_changed() {
-    with_app(sync_hide);
+    with_app(|app| {
+        cancel_timer(&mut app.apps_timer);
+        app.apps_timer = Some(start_timer(APPS_SETTLE_SECONDS, sel!(appsSettled:), false));
+    });
+}
+
+/// The apps have settled: updates the hide (sent only if it really changed) and the Items page.
+pub fn on_apps_settled() {
+    with_app(|app| {
+        app.apps_timer = None;
+        sync_hide(app);
+    });
     settings_ui::on_apps_changed();
 }
 
@@ -225,36 +405,74 @@ pub fn settings() -> Option<Settings> {
 
 /// Saves new settings and applies them. Returns false when the app state was busy, so nothing was applied.
 pub fn apply_settings(settings: Settings) -> bool {
-    with_app(|app| {
+    let change = with_app(|app| {
         settings.save();
+        theme::set_theme_choice(settings.window_theme);
+        let before = tucked_ids(&app.settings);
+        let hidden_now = apps_to_hide(&app.settings, app.opened.as_deref());
         app.settings = settings;
-        sync_hide(app);
-    })
-    .is_some()
+        (tucked_ids(&app.settings).into_iter().filter(|id| !before.contains(id)).collect::<Vec<_>>(), hidden_now)
+    });
+    let Some((newly_tucked, hidden_now)) = change else {
+        return false;
+    };
+    // An app being tucked away is still on the bar: its glyph is captured before it goes.
+    glyphs::capture_then(&newly_tucked, &hidden_now, Box::new(|| {
+        with_app(sync_hide);
+    }));
+    true
 }
 
 /// One step of check mode.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 enum CheckStep {
+    /// Opens the Bar or List as a click does; the next steps run while it is open.
     Click,
     OptionClick,
+    /// Paints the open Bar or List to MINIBAR_CHECK_DIR/panel_N.png.
+    Capture(usize),
+    /// Picks the app in a slot of the open Bar or List.
+    Pick(usize),
+    /// Drags the app on Items row A to row B, as the mouse does.
+    Drag(usize, usize),
+    /// Opens an app as a pick in the Bar or List does, without the menu: lets it back and presses it.
+    Open(String),
+    /// Closes the open menu.
+    Close,
     Settings(usize),
+    /// Raises the reset confirm card on the next settings capture: 0 for Reset all, 1 for Settings only.
+    Confirm(usize),
+    /// Prints the update state.
+    Update,
     Quit,
 }
 
 /// Check mode, for testing without the mouse: MINIBAR_CHECK is a comma list of steps run two seconds
-/// apart, each printed to stderr: "click", "option" (an Option-click), "settings:N" (paints settings
-/// page N to MINIBAR_CHECK_DIR/settings_N_dark.png and _light.png) and "quit".
+/// apart, each printed to stderr: "click", "option" (an Option-click), "capture:N", "pick:N",
+/// "drag:A:B" (Items rows), "close", "open:<bundle id>", "settings:N" (paints settings page N to MINIBAR_CHECK_DIR/settings_N_dark.png
+/// and _light.png), "update" and "quit".
 fn check_steps_from_env() -> Vec<CheckStep> {
     let Ok(text) = std::env::var("MINIBAR_CHECK") else {
         return Vec::new();
     };
+    let number = |value: &str| value.parse::<usize>().ok();
     text.split(',')
-        .filter_map(|step| match step.trim() {
-            "click" => Some(CheckStep::Click),
-            "option" => Some(CheckStep::OptionClick),
-            "quit" => Some(CheckStep::Quit),
-            other => other.strip_prefix("settings:").and_then(|page| page.parse().ok()).map(CheckStep::Settings),
+        .filter_map(|step| {
+            let parts: Vec<&str> = step.trim().split(':').collect();
+            match parts.as_slice() {
+                ["click"] => Some(CheckStep::Click),
+                ["option"] => Some(CheckStep::OptionClick),
+                ["close"] => Some(CheckStep::Close),
+                ["update"] => Some(CheckStep::Update),
+                ["quit"] => Some(CheckStep::Quit),
+                ["capture", slot] => number(slot).map(CheckStep::Capture),
+                ["pick", slot] => number(slot).map(CheckStep::Pick),
+                ["drag", from, to] => Some(CheckStep::Drag(number(from)?, number(to)?)),
+                ["settings", page] => number(page).map(CheckStep::Settings),
+                ["confirm", kind] => number(kind).map(CheckStep::Confirm),
+                ["open", id] => Some(CheckStep::Open((*id).to_string())),
+                _ => None,
+            }
         })
         .collect()
 }
@@ -267,25 +485,51 @@ fn start_check_if_asked() {
     }
 }
 
+fn check_folder() -> String {
+    std::env::var("MINIBAR_CHECK_DIR").unwrap_or_else(|_| "/tmp".to_string())
+}
+
 pub fn on_check_step() {
     let Some(step) = with_app(|app| (!app.check_steps.is_empty()).then(|| app.check_steps.remove(0))).flatten() else {
         NSApplication::sharedApplication(main_thread()).terminate(None);
         return;
     };
     eprintln!("check: {step:?}");
+    let menu = with_app(|app| app.menu.clone());
     match step {
-        CheckStep::Click | CheckStep::OptionClick => {
-            with_app(|app| {
-                let next = after_click(app.reveal, matches!(step, CheckStep::OptionClick));
-                set_reveal(app, next);
-                eprintln!("check: now {:?}", app.reveal);
-            });
+        CheckStep::Click => open_panel(PanelScope::OnClick),
+        CheckStep::OptionClick => open_panel(PanelScope::All),
+        CheckStep::Capture(number) => {
+            let saved = menu.as_ref().is_some_and(|menu| reveal_ui::capture_open_panel(menu, &format!("{}/panel_{number}.png", check_folder())));
+            eprintln!("check: panel saved {saved}, shows {:?}", menu.map(|menu| reveal_ui::shown_ids_for_checks(&menu)).unwrap_or_default());
+        }
+        CheckStep::Pick(slot) => {
+            let picked = menu.is_some_and(|menu| reveal_ui::pick_for_checks(&menu, slot));
+            eprintln!("check: picked slot {slot}: {picked}");
+            // A menu opened from a timer closes at once, so its close notice has passed; run it again.
+            if with_app(|app| app.is_menu_open) == Some(false) {
+                on_menu_closed();
+            }
+        }
+        CheckStep::Drag(from, to) => {
+            settings_ui::drag_for_checks(from, to);
+            eprintln!("check: dragged row {from} to {to}, order now {:?}", with_app(|app| app.settings.order.clone()).unwrap_or_default());
+        }
+        CheckStep::Open(id) => {
+            with_app(|app| open_app(app, id, false));
+        }
+        CheckStep::Close => {
+            if let Some(menu) = menu {
+                menu.cancelTracking();
+            }
         }
         CheckStep::Settings(page) => {
-            let folder = std::env::var("MINIBAR_CHECK_DIR").unwrap_or_else(|_| "/tmp".to_string());
-            let saved = settings_ui::capture_page_for_checks(page, &format!("{folder}/settings_{page}"));
+            let saved = settings_ui::capture_page_for_checks(page, &format!("{}/settings_{page}", check_folder()));
             eprintln!("check: settings page {page} saved {saved}");
         }
+        CheckStep::Confirm(kind) => settings_ui::ask_reset_for_checks(kind == 1),
+        CheckStep::Update => eprintln!("check: update {}", updater::status_text()),
         CheckStep::Quit => NSApplication::sharedApplication(main_thread()).terminate(None),
     }
+    with_app(|app| eprintln!("check: opened {:?}, panel open {}", app.opened, app.is_panel_open));
 }

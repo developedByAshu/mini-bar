@@ -128,6 +128,13 @@ pub fn text_width(text: &str, font: &Font) -> i32 {
     size.width.ceil() as i32
 }
 
+/// Returns the `y` that puts a line's lowercase letters' middle on `middle`. Names are mostly lowercase,
+/// so centring the line's box, or its capitals, left them looking low beside an icon.
+pub fn text_top_for_middle(middle: i32, font: &Font) -> i32 {
+    let ns_font = font.ns_font();
+    (f64::from(middle) - font.nudge - ns_font.ascender() + ns_font.xHeight() / 2.0).round() as i32
+}
+
 /// Draws one line of text. `y` is the top of the line, and `x` the point `align` names.
 pub fn text(x: i32, y: i32, text: &str, font: &Font, rgb: u32, align: Align) {
     let string = NSString::from_str(text);
@@ -269,7 +276,33 @@ pub fn fridge_paths(x: f64, y: f64, size: f64, is_flipped: bool, is_open: bool) 
 
 /// Draws an image (an app's icon) `size` points square with its top left at (x, y).
 pub fn image(x: i32, y: i32, size: i32, image: &objc2_app_kit::NSImage) {
+    faded_image(x, y, size, image, 1.0);
+}
+
+/// Draws an image at a strength from 0 (invisible) to 1 (full), for a muted row.
+pub fn faded_image(x: i32, y: i32, size: i32, image: &objc2_app_kit::NSImage, strength: f64) {
     let frame = rect(x, y, size, size);
+    // SAFETY: drawing happens inside a view's drawRect:, with no hints.
+    unsafe { image.drawInRect_fromRect_operation_fraction_respectFlipped_hints(frame, NSRect::ZERO, NSCompositingOperation::SourceOver, strength, true, None) };
+}
+
+/// Returns a template image filled with one colour, for drawing it inside the window.
+pub fn tinted(image: &NSImage, rgb: u32) -> Retained<NSImage> {
+    let source = objc2_foundation::NSCopying::copy(image);
+    let size = image.size();
+    let handler = block2::RcBlock::new(move |bounds: objc2_foundation::NSRect| -> objc2::runtime::Bool {
+        source.drawInRect_fromRect_operation_fraction(bounds, objc2_foundation::NSRect::ZERO, objc2_app_kit::NSCompositingOperation::SourceOver, 1.0);
+        color(rgb).set();
+        objc2_app_kit::NSRectFillUsingOperation(bounds, objc2_app_kit::NSCompositingOperation::SourceAtop);
+        objc2::runtime::Bool::YES
+    });
+    objc2_app_kit::NSImage::imageWithSize_flipped_drawingHandler(size, false, &handler)
+}
+
+
+/// Draws an image into a `width` by `height` area with its top left at (x, y).
+pub fn image_in(x: i32, y: i32, width: i32, height: i32, image: &objc2_app_kit::NSImage) {
+    let frame = rect(x, y, width, height);
     // SAFETY: drawing happens inside a view's drawRect:, with no hints.
     unsafe { image.drawInRect_fromRect_operation_fraction_respectFlipped_hints(frame, NSRect::ZERO, NSCompositingOperation::SourceOver, 1.0, true, None) };
 }

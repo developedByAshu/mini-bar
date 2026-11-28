@@ -3,6 +3,7 @@
 use crate::canvas::{self, mix, Align, Font};
 use crate::delegate::main_thread;
 use objc2::rc::Retained;
+use std::sync::atomic::{AtomicU8, Ordering};
 use objc2_app_kit::{NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication, NSColor, NSColorSpace, NSWindow};
 
 const FALLBACK_ACCENT: u32 = 0x4C9AFF;
@@ -116,12 +117,20 @@ pub fn light_theme() -> Theme {
     light_palette(accent_color())
 }
 
-/// Returns the colours for the Mac's current light or dark look.
+static THEME_CHOICE: AtomicU8 = AtomicU8::new(0);
+
+/// Sets the user's choice for Mini Bar's windows, as NetSpeedGauge's: 0 follows the Mac, 1 is light, 2 is dark.
+pub fn set_theme_choice(choice: u8) {
+    THEME_CHOICE.store(choice, Ordering::Relaxed);
+}
+
+/// Returns the colours for the user's theme choice; "Same as system" follows the Mac's light or dark look.
 pub fn current_theme() -> Theme {
-    if current_theme_is_dark() {
-        dark_theme()
-    } else {
-        light_theme()
+    match THEME_CHOICE.load(Ordering::Relaxed) {
+        1 => light_theme(),
+        2 => dark_theme(),
+        _ if current_theme_is_dark() => dark_theme(),
+        _ => light_theme(),
     }
 }
 

@@ -12,9 +12,13 @@ pub mod canvas;
 #[cfg(target_os = "macos")]
 pub mod delegate;
 #[cfg(target_os = "macos")]
+pub mod glyphs;
+#[cfg(target_os = "macos")]
 pub mod hider;
 #[cfg(target_os = "macos")]
 pub mod menu_ui;
+#[cfg(target_os = "macos")]
+pub mod reveal_ui;
 #[cfg(target_os = "macos")]
 pub mod settings_ui;
 pub mod startup;
@@ -24,3 +28,5 @@ pub mod status_icon;
 pub mod surface;
 #[cfg(target_os = "macos")]
 pub mod theme;
+#[cfg(target_os = "macos")]
+pub mod updater;

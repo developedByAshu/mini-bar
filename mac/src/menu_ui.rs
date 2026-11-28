@@ -4,7 +4,7 @@
 use crate::canvas::{self, mix, Align, Font, WEIGHT_REGULAR, WEIGHT_SEMIBOLD};
 use crate::delegate::{delegate, main_thread};
 use crate::theme::theme_for;
-use minibar_shared::settings::{MENU_FONT_POINTS_DEFAULT, MENU_FONT_POINTS_MAX, MENU_FONT_POINTS_MIN};
+use minibar_shared::settings::{MENU_FONT_POINTS_MAX, MENU_FONT_POINTS_MIN};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{define_class, msg_send, sel, AnyThread, DefinedClass, MainThreadOnly};
@@ -22,6 +22,8 @@ const LABEL_X: f64 = 40.0;
 const RIGHT_INSET: f64 = 14.0;
 const NAME_GAP: f64 = 24.0;
 const MENU_SCALE: f64 = 0.8;
+/// The text size NetSpeedGauge's menu numbers above are drawn at MENU_SCALE for.
+const SCALE_BASE_POINTS: f64 = 9.0;
 const MENU_OVERLAP_WITH_BAR: f64 = 1.0;
 const MENU_PAST_ITEM: f64 = 3.0;
 
@@ -33,24 +35,24 @@ enum MenuRow {
     Spacer,
 }
 
-struct Metrics {
-    body: Font,
-    strong: Font,
-    row_height: i32,
-    padding: i32,
-    hover_radius: f32,
-    icon_points: f64,
-    icon_center_x: i32,
-    label_x: i32,
-    label_top: i32,
-    right_inset: i32,
-    name_gap: i32,
+pub struct Metrics {
+    pub body: Font,
+    pub strong: Font,
+    pub row_height: i32,
+    pub padding: i32,
+    pub hover_radius: f32,
+    pub icon_points: f64,
+    pub icon_center_x: i32,
+    pub label_x: i32,
+    pub label_top: i32,
+    pub right_inset: i32,
+    pub name_gap: i32,
 }
 
 impl Metrics {
-    fn new(font_points: u32) -> Self {
+    pub fn new(font_points: u32) -> Self {
         let points = f64::from(font_points.clamp(MENU_FONT_POINTS_MIN, MENU_FONT_POINTS_MAX));
-        let scale = MENU_SCALE * points / f64::from(MENU_FONT_POINTS_DEFAULT);
+        let scale = MENU_SCALE * points / SCALE_BASE_POINTS;
         let length = |value: f64| (value * scale).round() as i32;
         let body = Font::system(points, WEIGHT_REGULAR);
         let row_height = length(ROW_HEIGHT);
@@ -160,7 +162,8 @@ pub fn menu_origin(size: NSSize, anchor: NSRect, area: NSRect) -> NSPoint {
     NSPoint::new((right - size.width).max(area.origin.x), top - size.height)
 }
 
-fn place_menu_window(window: &NSWindow) {
+/// Moves an open menu's window under the Mini Bar icon. The Bar and the List use it too.
+pub fn place_menu_window(window: &NSWindow) {
     let Some((anchor, area)) = crate::app::item_and_screen_frames() else {
         return;
     };

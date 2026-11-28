@@ -1,7 +1,7 @@
 //! The Objective-C objects the app needs: the delegate receives launch, timers, menu, window and
 //! button events; the watcher hears the list of running apps change.
 
-use crate::{app, settings_ui};
+use crate::{app, settings_ui, updater};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, Sel};
 use objc2::{define_class, msg_send, sel, AllocAnyThread, MainThreadMarker, MainThreadOnly};
@@ -43,6 +43,11 @@ define_class!(
         fn menu_needs_update(&self, menu: &NSMenu) {
             app::on_menu_opening(menu);
         }
+
+        #[unsafe(method(menuDidClose:))]
+        fn menu_did_close(&self, _menu: &NSMenu) {
+            app::on_menu_closed();
+        }
     }
 
     unsafe impl NSWindowDelegate for AppDelegate {
@@ -58,11 +63,6 @@ define_class!(
     }
 
     impl AppDelegate {
-        #[unsafe(method(iconClicked:))]
-        fn icon_clicked(&self, _sender: Option<&AnyObject>) {
-            app::on_icon_clicked();
-        }
-
         #[unsafe(method(hoverFired:))]
         fn hover_fired(&self, _timer: &NSTimer) {
             app::on_hover_fired();
@@ -102,6 +102,28 @@ define_class!(
         #[unsafe(method(hideResetNote:))]
         fn hide_reset_note(&self, _timer: &NSTimer) {
             settings_ui::hide_reset_note();
+        }
+
+        #[unsafe(method(appsSettled:))]
+        fn apps_settled(&self, _timer: &NSTimer) {
+            app::on_apps_settled();
+        }
+
+        #[unsafe(method(pressOpened:))]
+        fn press_opened(&self, _timer: &NSTimer) {
+            app::on_press_opened();
+        }
+
+        #[unsafe(method(updateTick:))]
+        fn update_tick(&self, _timer: &NSTimer) {
+            updater::on_tick();
+        }
+
+        #[unsafe(method(sectionPicked:))]
+        fn section_picked(&self, sender: Option<&objc2_app_kit::NSMenuItem>) {
+            if let Some(item) = sender {
+                settings_ui::on_section_picked(item.tag());
+            }
         }
 
         #[unsafe(method(checkStep:))]

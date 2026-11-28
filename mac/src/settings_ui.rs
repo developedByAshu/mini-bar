@@ -8,22 +8,25 @@ use crate::apps::{self, MenuBarApp};
 use crate::canvas::{self, mix, Align, Font, WEIGHT_REGULAR, WEIGHT_SEMIBOLD};
 use crate::delegate::{main_thread, start_timer};
 use crate::surface::{self, SettingsView, KEY_ESCAPE};
-use crate::theme::{apply_title_bar, current_theme, dark_theme, draw_made_with_love, light_theme, Theme};
-use crate::{app, startup, status_icon};
+use crate::delegate::delegate;
+use crate::theme::{apply_title_bar, current_theme, dark_theme, draw_made_with_love, light_theme, set_theme_choice, Theme};
+use crate::{app, startup, status_icon, updater};
+use minibar_shared::rules::sort_by_order;
+use minibar_shared::update::{UpdateCheck, UPDATE_CHECKS};
 use minibar_shared::icon::{IconStyle, ICON_STYLES};
 use minibar_shared::settings::{
-    Section, Settings, MENU_FONT_POINTS_MAX, MENU_FONT_POINTS_MIN, REHIDE_SECONDS_MAX, REHIDE_SECONDS_MIN, REHIDE_SECONDS_STEP, SMALL_SCREEN_POINTS_MAX, SMALL_SCREEN_POINTS_MIN,
+    Section, Settings, ShowAs, WINDOW_THEMES, MENU_FONT_POINTS_MAX, MENU_FONT_POINTS_MIN, REHIDE_SECONDS_MAX, REHIDE_SECONDS_MIN, REHIDE_SECONDS_STEP, SMALL_SCREEN_POINTS_MAX, SMALL_SCREEN_POINTS_MIN,
     SMALL_SCREEN_POINTS_STEP,
 };
 use objc2::rc::Retained;
-use objc2::sel;
-use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSImage, NSWindow, NSWorkspace};
-use objc2_foundation::{NSString, NSTimer, NSURL};
+use objc2::{sel, MainThreadOnly};
+use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSControlStateValueOff, NSControlStateValueOn, NSImage, NSMenu, NSMenuItem, NSWindow, NSWorkspace};
+use objc2_foundation::{NSPoint, NSString, NSTimer, NSURL};
 use std::cell::RefCell;
 
 const WINDOW_TITLE: &str = "Mini Bar Settings";
-const WIDTH: i32 = 680;
-const HEIGHT: i32 = 640;
+const WIDTH: i32 = 720;
+const HEIGHT: i32 = 720;
 const SIDEBAR_WIDTH: i32 = 176;
 const MARGIN: i32 = 20;
 const HEADER_HEIGHT: i32 = 62;
@@ -57,18 +60,31 @@ const ICON_DONE: &str = "checkmark.circle.fill";
 const ICON_LOCK: &str = "lock.fill";
 const ICON_RESET: &str = "arrow.counterclockwise";
 const ICON_WARNING: &str = "exclamationmark.triangle.fill";
+const ICON_CHOOSER: &str = "chevron.up.chevron.down";
+const ICON_GRIP: &str = "line.3.horizontal";
+/// How far, in points, the pointer moves with the button down before a press on a row becomes a drag.
+const DRAG_START: i32 = 4;
+/// How strongly a Show on click row takes the accent colour, and how far a Never show row fades.
+const ON_CLICK_TINT: f32 = 0.10;
+const NEVER_SHOW_FADE: f32 = 0.55;
+const NEVER_SHOW_ICON: f64 = 0.45;
+/// Window levels, as NetSpeedGauge's: normal, and floating above other apps.
+const WINDOW_LEVEL_NORMAL: isize = 0;
+const WINDOW_LEVEL_FLOATING: isize = 3;
+const SHOW_AS_OPTIONS: [&str; 2] = ["Bar", "List"];
+const SCREEN_RECORDING_PANE: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
 const ACCESSIBILITY_PANE: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
 
 /// The pages in the sidebar, with their icon and title, in NetSpeedGauge's order where they match.
 const PAGES: [(&str, &str); 5] = [
     ("gearshape", "General"),
-    ("menubar.rectangle", "Items"),
     ("paintbrush", "Appearance"),
+    ("menubar.rectangle", "Items"),
     ("slider.horizontal.3", "Behaviour"),
     ("info.circle", "About"),
 ];
-pub const ITEMS_PAGE: usize = 1;
-const APPEARANCE_PAGE: usize = 2;
+const APPEARANCE_PAGE: usize = 1;
+pub const ITEMS_PAGE: usize = 2;
 const BEHAVIOUR_PAGE: usize = 3;
 
 const SECTION_OPTIONS: [&str; 3] = ["Always show", "Show on click", "Never show"];
@@ -77,8 +93,8 @@ const NAME_GAP: i32 = 16;
 
 /// What Mini Bar does and does not do with data, shown on the About page.
 const PRIVACY_LINES: [&str; 4] = [
-    "Nothing leaves this Mac. It never connects to the internet.",
-    "It only reads which apps have menu bar icons, never what they show.",
+    "Only connects to GitHub to check for updates. Nothing about you is sent.",
+    "With Screen Recording on, it captures only the icons it tucks away.",
     "Your choices are stored only on this computer.",
     "No account, no tracking, no ads and no servers.",
 ];
@@ -87,7 +103,8 @@ const APP_NAME: &str = "Mini Bar";
 const DEVELOPER_NAME: &str = "Ashutosh Anand";
 const DEVELOPER_ORIGIN: &str = "From India";
 const APP_TAGLINE: &str = "Tucks menu bar icons away behind one small icon.";
-const RESET_DETAIL: [&str; 2] = ["Every app goes back to Always show, and the delay, hover,", "small screen, icon and text size settings to their defaults."];
+const RESET_PAGE_DETAIL: [&str; 2] = ["Every choice goes back to its default.", "Your apps keep their sections and their order."];
+const RESET_DETAIL: [&str; 2] = ["Every app goes back to Always show, the order is cleared,", "and every other setting goes back to its default."];
 
 /// One row on a page.
 #[derive(Clone, Copy)]
@@ -101,26 +118,68 @@ enum Row {
     InstallWarning,
     /// Shown only without the Accessibility permission.
     AccessCard,
+    /// Shown only without the Screen Recording permission.
+    ScreenCard,
     ItemList,
     IconStyle,
     MenuTextSize,
+    BarSize,
+    ListSize,
     HideOnSmallScreens,
     SmallScreenWidth,
     ResetAll,
+    /// Resets every choice except where the apps go, as NetSpeedGauge's "Reset this page".
+    ResetPage,
+    ShowAs,
+    WindowTheme,
+    KeepOnTop,
+    UpdateSchedule,
+    UpdateNow,
     AboutCard,
     Privacy,
     Developer,
 }
 
-const GENERAL_ROWS: &[Row] = &[Row::InstallWarning, Row::Section("Startup"), Row::LaunchAtLogin, Row::Section("Showing icons"), Row::Rehide, Row::ShowOnHover];
+const GENERAL_ROWS: &[Row] = &[
+    Row::InstallWarning,
+    Row::Section("Startup"),
+    Row::LaunchAtLogin,
+    Row::Section("Updates"),
+    Row::UpdateSchedule,
+    Row::UpdateNow,
+];
 const ITEMS_ROWS: &[Row] = &[
     Row::Section("Menu bar apps"),
-    Row::Note("Show on click: out when you click the Mini Bar icon.\nNever show: out only when you Option-click it."),
+    Row::Note("Show on click: in the Bar or List on a click. Never show: on an Option-click.\nDrag a row to move it; the Bar and the List follow this order."),
     Row::AccessCard,
+    Row::ScreenCard,
     Row::ItemList,
 ];
-const APPEARANCE_ROWS: &[Row] = &[Row::Section("Menu bar icon"), Row::IconStyle, Row::Section("Menu"), Row::MenuTextSize];
-const BEHAVIOUR_ROWS: &[Row] = &[Row::Section("Small screens"), Row::HideOnSmallScreens, Row::SmallScreenWidth, Row::Section("Reset"), Row::ResetAll];
+const APPEARANCE_ROWS: &[Row] = &[
+    Row::Section("Theme"),
+    Row::WindowTheme,
+    Row::Section("Menu bar icon"),
+    Row::IconStyle,
+    Row::Section("Bar and List"),
+    Row::ShowAs,
+    Row::BarSize,
+    Row::ListSize,
+    Row::Section("Menu"),
+    Row::MenuTextSize,
+];
+const BEHAVIOUR_ROWS: &[Row] = &[
+    Row::Section("Hidden apps"),
+    Row::ShowOnHover,
+    Row::Rehide,
+    Row::Section("Windows"),
+    Row::KeepOnTop,
+    Row::Section("Small screens"),
+    Row::HideOnSmallScreens,
+    Row::SmallScreenWidth,
+    Row::Section("Reset"),
+    Row::ResetPage,
+    Row::ResetAll,
+];
 const ABOUT_ROWS: &[Row] = &[Row::AboutCard, Row::Section("Privacy"), Row::Privacy, Row::Section("Know your developer"), Row::Developer];
 
 fn page_rows(page: usize) -> &'static [Row] {
@@ -141,12 +200,24 @@ enum Action {
     SetRehide(u32),
     ToggleHover,
     AskAccess,
-    SetSection(usize, u8),
+    AskScreen,
+    /// Opens the section drop-down of the app on row N.
+    ChooseSection(usize),
+    SetShowAs(u8),
+    SetWindowTheme(u8),
+    ToggleKeepOnTop,
+    SetUpdateCheck(u8),
+    CheckNow,
+    ResetPage,
     SetIcon(u8),
     SetMenuFont(u32),
+    SetBarSize(u32),
+    SetListSize(u32),
     ToggleSmallScreens,
     SetSmallWidth(u32),
     AskReset,
+    /// Asks before "Reset settings only", as before "Reset all".
+    AskResetPage,
     CancelReset,
     ConfirmReset,
 }
@@ -199,6 +270,7 @@ struct ListedApp {
 fn listed_apps(settings: &Settings) -> Vec<ListedApp> {
     let running: Vec<MenuBarApp> = apps::menu_bar_apps();
     let mut listed: Vec<ListedApp> = running.into_iter().map(|app| ListedApp { bundle_id: app.bundle_id, name: app.name, icon: app.icon, is_running: true }).collect();
+    sort_by_order(&mut listed, &settings.order, |app| &app.bundle_id, |app| app.name.clone());
     for id in settings.sections.keys() {
         if !listed.iter().any(|app| &app.bundle_id == id) {
             let name = id.rsplit('.').next().unwrap_or(id).to_string();
@@ -214,6 +286,12 @@ struct Effects {
     apply: Option<Settings>,
     starts_done_timer: bool,
     opens_access: bool,
+    opens_screen_access: bool,
+    /// The app row whose drop-down opens, and where: its left and bottom in the view.
+    opens_section_menu: Option<(usize, i32, i32)>,
+    applies_theme: bool,
+    window_level: Option<isize>,
+    checks_updates: bool,
 }
 
 struct SettingsWindow {
@@ -222,6 +300,7 @@ struct SettingsWindow {
     settings: Settings,
     apps: Vec<ListedApp>,
     has_access: bool,
+    has_screen_access: bool,
     fonts: Fonts,
     theme: Theme,
     page: usize,
@@ -230,7 +309,16 @@ struct SettingsWindow {
     hits: Vec<HitArea>,
     hover: Option<Action>,
     is_confirming_reset: bool,
-    is_reset_done: bool,
+    /// Where the app list starts on screen, scroll included, for finding the row under the pointer.
+    list_top: i32,
+    /// The Items row under a press, and where the press began.
+    row_press: Option<(usize, i32)>,
+    /// The row being dragged: from which slot, to which slot, and how far it has moved.
+    row_drag: Option<(usize, usize, i32)>,
+    /// The confirm card is for "Settings only" rather than "Reset all".
+    is_confirming_page: bool,
+    /// The reset row showing its "done" cue, for a few seconds after a reset.
+    reset_done: Option<Action>,
     done_timer: Option<Retained<NSTimer>>,
 }
 
@@ -288,6 +376,7 @@ impl SettingsWindow {
             Row::Note(_) => NOTE_HEIGHT,
             Row::InstallWarning if apps::runs_from_applications() => 0,
             Row::AccessCard if self.has_access => 0,
+            Row::ScreenCard if self.has_screen_access => 0,
             Row::ItemList => self.apps.len().max(1) as i32 * (ROW_HEIGHT + ROW_GAP),
             Row::AboutCard => ABOUT_CARD_HEIGHT + ROW_GAP,
             Row::Privacy => privacy_height() + ROW_GAP,
@@ -389,14 +478,14 @@ impl SettingsWindow {
             }
             Row::Rehide => {
                 self.row_card(left, y, width, ROW_HEIGHT);
-                self.row_label(left, y, "Tuck icons away again after", "Never keeps them out until you click again");
+                self.row_label(left, y, "Hide an opened app again after", "Never keeps it out until your next click");
                 let seconds = self.settings.rehide_seconds;
                 let label = rehide_label(seconds);
                 self.draw_stepper(left + width - 14, y, (seconds, &label), (REHIDE_SECONDS_MIN, REHIDE_SECONDS_MAX, REHIDE_SECONDS_STEP), true, Action::SetRehide);
             }
             Row::ShowOnHover => {
                 let is_on = self.settings.shows_on_hover;
-                self.draw_toggle_row(left, y, width, ("Show on hover", "Resting the pointer on the Mini Bar icon shows hidden icons"), is_on, Action::ToggleHover);
+                self.draw_toggle_row(left, y, width, ("Open on hover", "Resting the pointer on the Mini Bar icon opens the Bar or List"), is_on, Action::ToggleHover);
             }
             Row::InstallWarning => {
                 self.row_card(left, y, width, ROW_HEIGHT);
@@ -410,6 +499,12 @@ impl SettingsWindow {
                 let fill = if self.is_hover(Action::AskAccess) { theme.button_hover } else { theme.button };
                 self.draw_button(left + width - 14, y + (ROW_HEIGHT - BUTTON_HEIGHT) / 2, "Allow", (fill, theme.text), Action::AskAccess);
             }
+            Row::ScreenCard => {
+                self.row_card(left, y, width, ROW_HEIGHT);
+                self.row_label(left, y, "Allow Screen Recording for real icons", "The Bar and List then show each app's own menu bar icon");
+                let fill = if self.is_hover(Action::AskScreen) { theme.button_hover } else { theme.button };
+                self.draw_button(left + width - 14, y + (ROW_HEIGHT - BUTTON_HEIGHT) / 2, "Allow", (fill, theme.text), Action::AskScreen);
+            }
             Row::ItemList => self.draw_item_list(left, y, width),
             Row::IconStyle => {
                 self.row_card(left, y, width, ROW_HEIGHT);
@@ -421,22 +516,74 @@ impl SettingsWindow {
             }
             Row::MenuTextSize => {
                 self.row_card(left, y, width, ROW_HEIGHT);
-                self.row_label(left, y, "Menu text size", "The right-click menu scales with it");
+                self.row_label(left, y, "Right-click menu size", "Settings and Quit");
                 let points = self.settings.menu_font_points;
                 self.draw_stepper(left + width - 14, y, (points, &format!("{points} pt")), (MENU_FONT_POINTS_MIN, MENU_FONT_POINTS_MAX, 1), true, Action::SetMenuFont);
             }
+            Row::BarSize => {
+                self.row_card(left, y, width, ROW_HEIGHT);
+                self.row_label(left, y, "Bar size", "The strip of icons a click opens");
+                let points = self.settings.bar_points;
+                self.draw_stepper(left + width - 14, y, (points, &format!("{points} pt")), (MENU_FONT_POINTS_MIN, MENU_FONT_POINTS_MAX, 1), true, Action::SetBarSize);
+            }
+            Row::ListSize => {
+                self.row_card(left, y, width, ROW_HEIGHT);
+                self.row_label(left, y, "List size", "The list of icons and names a click opens");
+                let points = self.settings.list_points;
+                self.draw_stepper(left + width - 14, y, (points, &format!("{points} pt")), (MENU_FONT_POINTS_MIN, MENU_FONT_POINTS_MAX, 1), true, Action::SetListSize);
+            }
             Row::HideOnSmallScreens => {
                 let is_on = self.settings.hides_on_small_screens;
-                self.draw_toggle_row(left, y, width, ("Auto-hide on small screens", "Tucks icons away at once and always brings them back in"), is_on, Action::ToggleSmallScreens);
+                self.draw_toggle_row(left, y, width, ("Auto-hide on small screens", "There an opened app always hides again, even with Never"), is_on, Action::ToggleSmallScreens);
             }
             Row::SmallScreenWidth => {
                 self.row_card(left, y, width, ROW_HEIGHT);
-                self.row_label(left, y, "A screen is small below", "Your laptop's own screen is usually 1512 pt wide");
+                let hint = main_screen_width().map_or_else(String::new, |width| format!("This screen is {width} pt wide"));
+                self.row_label(left, y, "A screen is small below", &hint);
                 let points = self.settings.small_screen_points;
                 let is_on = self.settings.hides_on_small_screens;
                 self.draw_stepper(left + width - 14, y, (points, &format!("{points} pt")), (SMALL_SCREEN_POINTS_MIN, SMALL_SCREEN_POINTS_MAX, SMALL_SCREEN_POINTS_STEP), is_on, Action::SetSmallWidth);
             }
-            Row::ResetAll => self.draw_reset_row(left, y, width),
+            Row::ResetAll => self.draw_reset_row(left, y, width, ("Every setting", "Every app back to Always show, and every choice to its default"), "Reset all", Action::AskReset),
+            Row::ResetPage => self.draw_reset_row(left, y, width, ("Settings only", "Every choice back to its default; your apps stay where they are"), "Reset", Action::AskResetPage),
+            Row::ShowAs => {
+                self.row_card(left, y, width, ROW_HEIGHT);
+                self.row_label(left, y, "Show hidden apps as", "Bar: icons in a strip. List: icons with their names");
+                let chosen = self.settings.show_as.number();
+                self.draw_segments(left + width - 14, y, &SHOW_AS_OPTIONS, chosen, Action::SetShowAs);
+            }
+            Row::WindowTheme => {
+                self.row_card(left, y, width, ROW_HEIGHT);
+                self.row_label(left, y, "Mini Bar windows", "");
+                let chosen = self.settings.window_theme;
+                self.draw_segments(left + width - 14, y, &WINDOW_THEMES, chosen, Action::SetWindowTheme);
+            }
+            Row::KeepOnTop => {
+                let is_on = self.settings.keeps_windows_on_top;
+                self.draw_toggle_row(left, y, width, ("Keep windows on top", "Settings stays above other apps"), is_on, Action::ToggleKeepOnTop);
+            }
+            Row::UpdateSchedule => {
+                self.row_card(left, y, width, ROW_HEIGHT);
+                self.row_label(left, y, "Check for updates", "");
+                let labels: Vec<&str> = UPDATE_CHECKS.iter().map(|check| check.label()).collect();
+                let chosen = self.settings.update_check.number();
+                self.draw_segments(left + width - 14, y, &labels, chosen, Action::SetUpdateCheck);
+            }
+            Row::UpdateNow => {
+                self.row_card(left, y, width, ROW_HEIGHT);
+                let status = updater::status_text();
+                let room = width - 28 - canvas::text_width("Check now", &self.fonts.body) - 28 - NAME_GAP;
+                self.row_label(left, y, "Mini Bar updates", &fitted(&status, &self.fonts.small, room));
+                let button_y = y + (ROW_HEIGHT - BUTTON_HEIGHT) / 2;
+                if updater::is_busy() {
+                    let width_now = canvas::text_width("Check now", &self.fonts.body) + 28;
+                    canvas::round_rect(left + width - 14 - width_now, button_y, width_now, BUTTON_HEIGHT, CARD_RADIUS as f32, mix(theme.card, theme.button, DISABLED_FILL));
+                    canvas::text(left + width - 14 - width_now / 2, button_y + 5, "Check now", &self.fonts.body, mix(theme.card, theme.muted, DISABLED_TEXT), Align::Center);
+                } else {
+                    let fill = if self.is_hover(Action::CheckNow) { theme.button_hover } else { theme.button };
+                    self.draw_button(left + width - 14, button_y, "Check now", (fill, theme.text), Action::CheckNow);
+                }
+            }
             Row::AboutCard => self.draw_about_card(left, y, width),
             Row::Developer => {
                 self.row_card(left, y, width, ROW_HEIGHT);
@@ -457,35 +604,124 @@ impl SettingsWindow {
     /// Draws the chosen icon, open, after the "Icon" label, so the choice is seen as it looks on the bar.
     fn draw_icon_preview(&self, x: i32, y: i32, style: IconStyle) {
         if let Some(image) = status_icon::icon_image(style, false) {
-            let tinted = tinted(&image, self.theme.text);
+            let tinted = canvas::tinted(&image, self.theme.text);
             canvas::image(x, y + (ROW_HEIGHT - 16) / 2, 16, &tinted);
         }
     }
 
     /// Draws one row per app: its icon, name and state, and the section choice.
     fn draw_item_list(&mut self, left: i32, y: i32, width: i32) {
-        let theme = self.theme;
         if self.apps.is_empty() {
             self.row_card(left, y, width, ROW_HEIGHT);
             self.row_label(left, y, "No menu bar apps found yet", "Apps that put icons in the menu bar show up here");
             return;
         }
-        for (index, listed) in self.apps.clone().iter().enumerate() {
-            let row_y = y + index as i32 * (ROW_HEIGHT + ROW_GAP);
-            self.row_card(left, row_y, width, ROW_HEIGHT);
-            let icon_x = left + 14;
-            match &listed.icon {
-                Some(icon) => canvas::image(icon_x, row_y + (ROW_HEIGHT - APP_ICON_SIZE) / 2, APP_ICON_SIZE, icon),
-                None => canvas::round_rect(icon_x, row_y + (ROW_HEIGHT - APP_ICON_SIZE) / 2, APP_ICON_SIZE, APP_ICON_SIZE, CARD_RADIUS as f32, theme.button),
-            }
-            let text_x = icon_x + APP_ICON_SIZE + 10;
-            let room = left + width - 14 - self.segments_width(&SECTION_OPTIONS) - NAME_GAP - text_x;
-            let hint = if listed.is_running { listed.bundle_id.as_str() } else { "Not running now" };
-            canvas::text(text_x, row_y + 7, &fitted(&listed.name, &self.fonts.body, room), &self.fonts.body, theme.text, Align::Left);
-            canvas::text(text_x, row_y + 27, &fitted(hint, &self.fonts.small, room), &self.fonts.small, theme.muted, Align::Left);
-            let chosen = self.settings.section_of(&listed.bundle_id).number();
-            self.draw_segments(left + width - 14, row_y, &SECTION_OPTIONS, chosen, move |choice| Action::SetSection(index, choice));
+        self.list_top = y;
+        let apps = self.apps.clone();
+        // While a row is dragged, the others close its gap and open one where it would land.
+        let mut order: Vec<usize> = (0..apps.len()).collect();
+        if let Some((from, to, _)) = self.row_drag {
+            let moved = order.remove(from);
+            order.insert(to.min(order.len()), moved);
         }
+        for (slot, index) in order.iter().enumerate() {
+            if self.row_drag.is_some_and(|(from, _, _)| from == *index) {
+                continue;
+            }
+            self.draw_app_row(&apps[*index], *index, y + slot as i32 * (ROW_HEIGHT + ROW_GAP), left, width, false);
+        }
+        if let Some((from, _, shift)) = self.row_drag {
+            let row_y = y + from as i32 * (ROW_HEIGHT + ROW_GAP) + shift;
+            self.draw_app_row(&apps[from], from, row_y, left, width, true);
+        }
+    }
+
+    /// Draws one app row: a grip, its icon, name and state, and the section drop-down. Rows keep the
+    /// user's order whatever their section, so the section shows as the row's look instead: Always show
+    /// is a plain card, Show on click takes a light accent tint, and Never show is faded. A lifted row is
+    /// the one being dragged, drawn with an accent edge over the others.
+    fn draw_app_row(&mut self, listed: &ListedApp, index: usize, row_y: i32, left: i32, width: i32, is_lifted: bool) {
+        let theme = self.theme;
+        let section = self.settings.section_of(&listed.bundle_id);
+        let (fill, name_color, icon_strength) = match section {
+            Section::Shown => (theme.card, theme.text, 1.0),
+            Section::Hidden => (mix(theme.card, theme.accent, ON_CLICK_TINT), theme.text, 1.0),
+            Section::AlwaysHidden => (mix(theme.card, theme.background, NEVER_SHOW_FADE), theme.muted, NEVER_SHOW_ICON),
+        };
+        if is_lifted {
+            canvas::round_rect(left - 1, row_y - 1, width + 2, ROW_HEIGHT + 2, (CARD_RADIUS + 1) as f32, theme.accent);
+        }
+        canvas::round_rect(left, row_y, width, ROW_HEIGHT, CARD_RADIUS as f32, fill);
+        canvas::symbol(left + 16, row_y + ROW_HEIGHT / 2, ICON_GRIP, 8.0, theme.muted);
+        let icon_x = left + 30;
+        match &listed.icon {
+            Some(icon) => canvas::faded_image(icon_x, row_y + (ROW_HEIGHT - APP_ICON_SIZE) / 2, APP_ICON_SIZE, icon, icon_strength),
+            None => canvas::round_rect(icon_x, row_y + (ROW_HEIGHT - APP_ICON_SIZE) / 2, APP_ICON_SIZE, APP_ICON_SIZE, CARD_RADIUS as f32, theme.button),
+        }
+        let text_x = icon_x + APP_ICON_SIZE + 10;
+        let room = left + width - 14 - self.chooser_width() - NAME_GAP - text_x;
+        let hint = if listed.is_running { listed.bundle_id.as_str() } else { "Not running now" };
+        canvas::text(text_x, row_y + 7, &fitted(&listed.name, &self.fonts.body, room), &self.fonts.body, name_color, Align::Left);
+        canvas::text(text_x, row_y + 27, &fitted(hint, &self.fonts.small, room), &self.fonts.small, theme.muted, Align::Left);
+        let chosen = self.settings.section_of(&listed.bundle_id).number();
+        let label = SECTION_OPTIONS[usize::from(chosen)];
+        if self.row_drag.is_some() {
+            // No drop-down clicks while a row is moving.
+            let saved = self.hits.len();
+            self.draw_chooser(left + width - 14, row_y, label, Action::ChooseSection(index));
+            self.hits.truncate(saved);
+        } else {
+            self.draw_chooser(left + width - 14, row_y, label, Action::ChooseSection(index));
+        }
+    }
+
+    /// Returns the Items row slot under a height, kept inside the list.
+    fn row_slot_at(&self, y: i32) -> usize {
+        let slot = ((y - self.list_top).max(0) / (ROW_HEIGHT + ROW_GAP)) as usize;
+        slot.min(self.apps.len().saturating_sub(1))
+    }
+
+    /// Starts a possible row drag when a press lands on an Items row, away from its drop-down.
+    fn press_at(&mut self, x: i32, y: i32) {
+        self.row_press = None;
+        if self.page != ITEMS_PAGE || self.is_confirming_reset || self.apps.len() < 2 || y < HEADER_HEIGHT {
+            return;
+        }
+        let (left, width) = (content_left(), content_width());
+        let bottom = self.list_top + self.apps.len() as i32 * (ROW_HEIGHT + ROW_GAP);
+        let is_on_rows = x >= left && x < left + width && y >= self.list_top && y < bottom;
+        let is_on_chooser = matches!(self.action_at(x, y), Some(Action::ChooseSection(_)));
+        if is_on_rows && !is_on_chooser {
+            self.row_press = Some((self.row_slot_at(y), y));
+        }
+    }
+
+    /// Moves the pressed row with the pointer once it has moved far enough to count as a drag.
+    fn drag_to(&mut self, y: i32) {
+        let Some((from, start)) = self.row_press else {
+            return;
+        };
+        let shift = y - start;
+        if self.row_drag.is_none() && shift.abs() < DRAG_START {
+            return;
+        }
+        self.row_drag = Some((from, self.row_slot_at(y), shift));
+        self.hover = None;
+        self.invalidate();
+    }
+
+    /// Drops a row in its new place and saves the order the Bar and the List follow.
+    fn drop_row(&mut self, from: usize, to: usize) -> Effects {
+        self.row_press = None;
+        self.row_drag = None;
+        self.invalidate();
+        if from >= self.apps.len() || from == to {
+            return Effects::default();
+        }
+        let moved = self.apps.remove(from);
+        self.apps.insert(to.min(self.apps.len()), moved);
+        self.settings.order = self.apps.iter().map(|listed| listed.bundle_id.clone()).collect();
+        Effects { apply: Some(self.settings.clone()), ..Effects::default() }
     }
 
     /// Draws a row with a label, a hint and a toggle. The whole card takes the click, as in NetSpeedGauge.
@@ -513,9 +749,21 @@ impl SettingsWindow {
         canvas::round_rect(knob_x, top + (height - knob) / 2, knob, knob, knob as f32 / 2.0, knob_color);
     }
 
-    /// Returns how wide a segmented choice with these options is.
-    fn segments_width(&self, options: &[&str]) -> i32 {
-        options.iter().map(|option| canvas::text_width(option, &self.fonts.strong) + SEGMENT_PADDING * 2).sum()
+    /// Returns how wide the section drop-down is: room for its longest choice and the arrows.
+    fn chooser_width(&self) -> i32 {
+        SECTION_OPTIONS.iter().map(|option| canvas::text_width(option, &self.fonts.body)).max().unwrap_or(0) + SEGMENT_PADDING * 3 + 14
+    }
+
+    /// Draws a drop-down showing the current choice, ending at `right`, on the segment track's colours.
+    fn draw_chooser(&mut self, right: i32, y: i32, label: &str, action: Action) {
+        let theme = self.theme;
+        let (width, height, top) = (self.chooser_width(), 32, y + 9);
+        let x = right - width;
+        let fill = if self.is_hover(action) { theme.button_hover } else { theme.segment_track_on_card };
+        canvas::round_rect(x, top, width, height, CARD_RADIUS as f32, fill);
+        canvas::text(x + SEGMENT_PADDING + 2, top + 6, label, &self.fonts.body, theme.text, Align::Left);
+        canvas::symbol(right - SEGMENT_PADDING - 5, top + height / 2, ICON_CHOOSER, 7.0, theme.muted);
+        self.add_hit(x, top, width, height, action);
     }
 
     /// Draws a segmented choice ending at `right`, as NetSpeedGauge's: the chosen option on a raised pill.
@@ -578,19 +826,21 @@ impl SettingsWindow {
         width
     }
 
-    /// Draws the reset row. Just after a reset its hint turns into a green "done" line for a few seconds.
-    fn draw_reset_row(&mut self, left: i32, y: i32, width: i32) {
+    /// Draws a reset row. Just after its reset, its hint turns into a green "done" line for a few seconds.
+    fn draw_reset_row(&mut self, left: i32, y: i32, width: i32, (label, hint): (&str, &str), button: &str, action: Action) {
         let theme = self.theme;
         self.row_card(left, y, width, ROW_HEIGHT);
-        if self.is_reset_done {
-            canvas::text(left + 14, y + 7, "Every setting", &self.fonts.body, theme.text, Align::Left);
+        let done_by = if action == Action::AskReset { Action::ConfirmReset } else { Action::ResetPage };
+        let is_done = self.reset_done == Some(done_by);
+        if is_done {
+            canvas::text(left + 14, y + 7, label, &self.fonts.body, theme.text, Align::Left);
             canvas::symbol(left + 20, y + 27 + self.fonts.small.box_height / 2, ICON_DONE, 8.0, theme.good);
-            canvas::text(left + 30, y + 27, "Done. Every setting is back to its default.", &self.fonts.small, theme.good, Align::Left);
+            canvas::text(left + 30, y + 27, "Done. Back to the defaults.", &self.fonts.small, theme.good, Align::Left);
         } else {
-            self.row_label(left, y, "Every setting", "Every app back to Always show, and every choice to its default");
+            self.row_label(left, y, label, hint);
         }
-        let fill = if self.is_hover(Action::AskReset) { theme.button_hover } else { theme.button };
-        self.draw_button(left + width - 14, y + (ROW_HEIGHT - BUTTON_HEIGHT) / 2, "Reset all", (fill, theme.text), Action::AskReset);
+        let fill = if self.is_hover(action) { theme.button_hover } else { theme.button };
+        self.draw_button(left + width - 14, y + (ROW_HEIGHT - BUTTON_HEIGHT) / 2, button, (fill, theme.text), action);
     }
 
     /// Draws the app card: the fridge on a tinted tile, the name, a line about it and the version.
@@ -632,15 +882,16 @@ impl SettingsWindow {
         canvas::round_rect(tile_x, tile_y, LOCK_TILE, LOCK_TILE, (CARD_RADIUS + 2) as f32, mix(theme.card, theme.danger, 0.16));
         canvas::symbol(tile_x + LOCK_TILE / 2, tile_y + LOCK_TILE / 2, ICON_RESET, 13.0, theme.danger);
         let text_x = tile_x + LOCK_TILE + 12;
-        canvas::text(text_x, tile_y + 1, "Reset all settings?", &self.fonts.strong, theme.text, Align::Left);
+        let (title, detail, confirm) = if self.is_confirming_page { ("Reset settings only?", RESET_PAGE_DETAIL, Action::ResetPage) } else { ("Reset all settings?", RESET_DETAIL, Action::ConfirmReset) };
+        canvas::text(text_x, tile_y + 1, title, &self.fonts.strong, theme.text, Align::Left);
         canvas::text(text_x, tile_y + 21, "This cannot be undone", &self.fonts.small, theme.muted, Align::Left);
-        for (position, line) in RESET_DETAIL.iter().enumerate() {
+        for (position, line) in detail.iter().enumerate() {
             canvas::text(x + 20, y + 76 + position as i32 * 20, line, &self.fonts.body, theme.text, Align::Left);
         }
         let button_y = y + CONFIRM_HEIGHT - 20 - BUTTON_HEIGHT;
         let right = x + CONFIRM_WIDTH - 20;
-        let reset_fill = if self.is_hover(Action::ConfirmReset) { mix(theme.danger, 0x000000, 0.12) } else { theme.danger };
-        let reset_width = self.draw_button(right, button_y, "Reset", (reset_fill, 0xFFFFFF), Action::ConfirmReset);
+        let reset_fill = if self.is_hover(confirm) { mix(theme.danger, 0x000000, 0.12) } else { theme.danger };
+        let reset_width = self.draw_button(right, button_y, "Reset", (reset_fill, 0xFFFFFF), confirm);
         let cancel_fill = if self.is_hover(Action::CancelReset) { theme.button_hover } else { theme.button };
         self.draw_button(right - reset_width - 10, button_y, "Cancel", (cancel_fill, theme.text), Action::CancelReset);
     }
@@ -666,12 +917,48 @@ impl SettingsWindow {
                 effects.apply = Some(self.settings.clone());
             }
             Action::AskAccess => effects.opens_access = true,
-            Action::SetSection(index, choice) => {
-                let Some(id) = self.apps.get(index).map(|listed| listed.bundle_id.clone()) else {
+            Action::AskScreen => effects.opens_screen_access = true,
+            Action::ChooseSection(index) => {
+                let Some(hit) = self.hits.iter().find(|hit| hit.action == action).copied() else {
                     return effects;
                 };
-                self.settings.set_section(&id, Section::from_number(choice));
+                effects.opens_section_menu = Some((index, hit.x, hit.y + hit.height));
+            }
+            Action::SetShowAs(choice) => {
+                self.settings.show_as = ShowAs::from_number(choice);
                 effects.apply = Some(self.settings.clone());
+            }
+            Action::SetWindowTheme(choice) => {
+                self.settings.window_theme = choice.min(2);
+                set_theme_choice(self.settings.window_theme);
+                self.theme = current_theme();
+                effects.apply = Some(self.settings.clone());
+                effects.applies_theme = true;
+            }
+            Action::ToggleKeepOnTop => {
+                self.settings.keeps_windows_on_top = !self.settings.keeps_windows_on_top;
+                effects.window_level = Some(window_level(&self.settings));
+                effects.apply = Some(self.settings.clone());
+            }
+            Action::SetUpdateCheck(choice) => {
+                self.settings.update_check = UpdateCheck::from_number(choice);
+                effects.apply = Some(self.settings.clone());
+            }
+            Action::CheckNow => effects.checks_updates = true,
+            Action::ResetPage => {
+                let fresh = Settings {
+                    sections: self.settings.sections.clone(),
+                    order: self.settings.order.clone(),
+                    last_update_check: self.settings.last_update_check,
+                    is_saved_to_disk: self.settings.is_saved_to_disk,
+                    ..Settings::default()
+                };
+                self.settings = fresh.clone();
+                set_theme_choice(fresh.window_theme);
+                self.theme = current_theme();
+                self.reset_done = Some(Action::ResetPage);
+                self.is_confirming_reset = false;
+                effects = Effects { apply: Some(fresh.clone()), starts_done_timer: true, applies_theme: true, window_level: Some(window_level(&fresh)), ..Effects::default() };
             }
             Action::SetIcon(choice) => {
                 self.settings.icon_style = IconStyle::from_number(choice);
@@ -679,6 +966,14 @@ impl SettingsWindow {
             }
             Action::SetMenuFont(points) => {
                 self.settings.menu_font_points = points.clamp(MENU_FONT_POINTS_MIN, MENU_FONT_POINTS_MAX);
+                effects.apply = Some(self.settings.clone());
+            }
+            Action::SetBarSize(points) => {
+                self.settings.bar_points = points.clamp(MENU_FONT_POINTS_MIN, MENU_FONT_POINTS_MAX);
+                effects.apply = Some(self.settings.clone());
+            }
+            Action::SetListSize(points) => {
+                self.settings.list_points = points.clamp(MENU_FONT_POINTS_MIN, MENU_FONT_POINTS_MAX);
                 effects.apply = Some(self.settings.clone());
             }
             Action::ToggleSmallScreens => {
@@ -689,17 +984,25 @@ impl SettingsWindow {
                 self.settings.small_screen_points = points.clamp(SMALL_SCREEN_POINTS_MIN, SMALL_SCREEN_POINTS_MAX);
                 effects.apply = Some(self.settings.clone());
             }
+            Action::AskResetPage => {
+                self.is_confirming_reset = true;
+                self.is_confirming_page = true;
+                self.reset_done = None;
+            }
             Action::AskReset => {
                 self.is_confirming_reset = true;
-                self.is_reset_done = false;
+                self.is_confirming_page = false;
+                self.reset_done = None;
             }
             Action::CancelReset => self.is_confirming_reset = false,
             Action::ConfirmReset => {
-                let fresh = Settings { is_saved_to_disk: self.settings.is_saved_to_disk, ..Settings::default() };
+                let fresh = Settings { last_update_check: self.settings.last_update_check, is_saved_to_disk: self.settings.is_saved_to_disk, ..Settings::default() };
                 self.settings = fresh.clone();
+                set_theme_choice(fresh.window_theme);
+                self.theme = current_theme();
                 self.is_confirming_reset = false;
-                self.is_reset_done = true;
-                effects = Effects { apply: Some(fresh), starts_done_timer: true, ..Effects::default() };
+                self.reset_done = Some(Action::ConfirmReset);
+                effects = Effects { apply: Some(fresh.clone()), starts_done_timer: true, applies_theme: true, window_level: Some(window_level(&fresh)), ..Effects::default() };
             }
         }
         self.hover = None;
@@ -707,23 +1010,20 @@ impl SettingsWindow {
         effects
     }
 
+    /// Moves the app on row `index` to a section.
+    fn set_section(&mut self, index: usize, choice: u8) -> Effects {
+        let Some(id) = self.apps.get(index).map(|listed| listed.bundle_id.clone()) else {
+            return Effects::default();
+        };
+        self.settings.set_section(&id, Section::from_number(choice));
+        self.invalidate();
+        Effects { apply: Some(self.settings.clone()), ..Effects::default() }
+    }
+
     /// Returns what is under the mouse. The newest areas sit on top, so they are checked first.
     fn action_at(&self, x: i32, y: i32) -> Option<Action> {
         self.hits.iter().rev().find(|hit| x >= hit.x && x < hit.x + hit.width && y >= hit.y && y < hit.y + hit.height).map(|hit| hit.action)
     }
-}
-
-/// Returns a template image filled with one colour, for drawing it inside the window.
-fn tinted(image: &NSImage, rgb: u32) -> Retained<NSImage> {
-    let source = objc2_foundation::NSCopying::copy(image);
-    let size = image.size();
-    let handler = block2::RcBlock::new(move |bounds: objc2_foundation::NSRect| -> objc2::runtime::Bool {
-        source.drawInRect_fromRect_operation_fraction(bounds, objc2_foundation::NSRect::ZERO, objc2_app_kit::NSCompositingOperation::SourceOver, 1.0);
-        canvas::color(rgb).set();
-        objc2_app_kit::NSRectFillUsingOperation(bounds, objc2_app_kit::NSCompositingOperation::SourceAtop);
-        objc2::runtime::Bool::YES
-    });
-    NSImage::imageWithSize_flipped_drawingHandler(size, false, &handler)
 }
 
 /// Returns the text as it fits in `room`, cut with an ellipsis when it does not.
@@ -751,16 +1051,108 @@ fn apply(settings: Settings) {
     }
 }
 
+/// Returns the main screen's width in points, so the small screen hint speaks about the user's own Mac.
+fn main_screen_width() -> Option<u32> {
+    objc2_app_kit::NSScreen::mainScreen(main_thread()).map(|screen| screen.frame().size.width.round() as u32)
+}
+
+fn window_level(settings: &Settings) -> isize {
+    if settings.keeps_windows_on_top {
+        WINDOW_LEVEL_FLOATING
+    } else {
+        WINDOW_LEVEL_NORMAL
+    }
+}
+
+/// Opens the section drop-down under an app's row, as a native menu with the current choice ticked.
+fn open_section_menu(index: usize, x: i32, bottom: i32) {
+    let Some((view, chosen)) = with_window(|state| {
+        let chosen = state.apps.get(index).map(|listed| state.settings.section_of(&listed.bundle_id).number()).unwrap_or(0);
+        (state.view.clone(), chosen)
+    }) else {
+        return;
+    };
+    let menu = NSMenu::new(main_thread());
+    let target = delegate();
+    let target: &objc2::runtime::AnyObject = target.as_ref();
+    for (choice, label) in SECTION_OPTIONS.iter().enumerate() {
+        // SAFETY: the delegate answers sectionPicked: and lives for the whole app.
+        let item = unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(NSMenuItem::alloc(main_thread()), &NSString::from_str(label), Some(sel!(sectionPicked:)), &NSString::new()) };
+        // SAFETY: as above.
+        unsafe { item.setTarget(Some(target)) };
+        item.setTag((index * SECTION_OPTIONS.len() + choice) as isize);
+        item.setState(if choice == usize::from(chosen) { NSControlStateValueOn } else { NSControlStateValueOff });
+        menu.addItem(&item);
+    }
+    menu.popUpMenuPositioningItem_atLocation_inView(None, NSPoint::new(f64::from(x), f64::from(bottom + 4)), Some(&view));
+}
+
+/// A choice in an app's section drop-down: the tag holds the row and the choice.
+pub fn on_section_picked(tag: isize) {
+    let Ok(tag) = usize::try_from(tag) else {
+        return;
+    };
+    let count = SECTION_OPTIONS.len();
+    if let Some(effects) = with_window(|state| state.set_section(tag / count, (tag % count) as u8)) {
+        run_effects(effects);
+    }
+}
+
+/// Redraws the window, for the update status.
+pub fn refresh() {
+    with_window(|state| state.invalidate());
+}
+
+/// Takes in settings changed outside the window (an order dragged in the Bar or List, an update check),
+/// so the window never saves an older copy over them.
+pub fn on_settings_changed(settings: Settings) {
+    let Some(apps) = with_window(|state| {
+        state.settings = settings.clone();
+        state.apps.clone()
+    }) else {
+        return;
+    };
+    let mut apps = apps;
+    let running: Vec<ListedApp> = apps.iter().filter(|listed| listed.is_running).cloned().collect();
+    let mut sorted = running;
+    sort_by_order(&mut sorted, &settings.order, |app| &app.bundle_id, |app| app.name.clone());
+    sorted.extend(apps.drain(..).filter(|listed| !listed.is_running));
+    with_window(|state| {
+        state.apps = sorted;
+        state.invalidate();
+    });
+}
+
 /// Runs what a click asked for, with WINDOW unborrowed.
 fn run_effects(effects: Effects) {
     if let Some(settings) = effects.apply {
         apply(settings);
+    }
+    if effects.opens_screen_access {
+        crate::glyphs::ask_for_screen_access();
+        if let Some(url) = NSURL::URLWithString(&NSString::from_str(SCREEN_RECORDING_PANE)) {
+            NSWorkspace::sharedWorkspace().openURL(&url);
+        }
     }
     if effects.opens_access {
         apps::ask_for_accessibility();
         if let Some(url) = NSURL::URLWithString(&NSString::from_str(ACCESSIBILITY_PANE)) {
             NSWorkspace::sharedWorkspace().openURL(&url);
         }
+    }
+    if effects.applies_theme {
+        apply_theme();
+    }
+    if let Some(level) = effects.window_level {
+        if let Some(window) = with_window(|state| state.window.clone()) {
+            window.setLevel(level);
+        }
+    }
+    if effects.checks_updates {
+        updater::check_now();
+    }
+    if let Some((index, x, bottom)) = effects.opens_section_menu {
+        open_section_menu(index, x, bottom);
     }
     if effects.starts_done_timer {
         let timer = start_timer(RESET_NOTE_SECONDS, sel!(hideResetNote:), false);
@@ -800,8 +1192,26 @@ pub fn on_mouse_exit() {
     });
 }
 
+/// A press: remembers an Items row under it, which may become a drag.
+pub fn on_mouse_down(x: i32, y: i32) {
+    with_window(|state| state.press_at(x, y));
+}
+
+/// The pointer moved with the button down: drags the pressed Items row.
+pub fn on_mouse_drag(_x: i32, y: i32) {
+    with_window(|state| state.drag_to(y));
+}
+
+/// The button came up: drops a dragged row, or else clicks what is under the pointer.
 pub fn on_click(x: i32, y: i32) {
-    if let Some(effects) = with_window(|state| state.handle_click(x, y)) {
+    let effects = with_window(|state| {
+        state.row_press = None;
+        match state.row_drag {
+            Some((from, to, _)) => state.drop_row(from, to),
+            None => state.handle_click(x, y),
+        }
+    });
+    if let Some(effects) = effects {
         run_effects(effects);
     }
 }
@@ -839,6 +1249,7 @@ pub fn on_key(code: u16) {
 /// Builds the window and its state without showing it.
 fn build(settings: Settings, page: usize) -> Retained<NSWindow> {
     let (window, view) = surface::create_window(WIDTH, HEIGHT, WINDOW_TITLE);
+    window.setLevel(window_level(&settings));
     let theme = current_theme();
     apply_title_bar(&window, &theme);
     let apps = listed_apps(&settings);
@@ -848,6 +1259,7 @@ fn build(settings: Settings, page: usize) -> Retained<NSWindow> {
         settings,
         apps,
         has_access: apps::has_accessibility(),
+        has_screen_access: crate::glyphs::has_screen_access(),
         fonts: Fonts::new(),
         theme,
         page,
@@ -856,7 +1268,11 @@ fn build(settings: Settings, page: usize) -> Retained<NSWindow> {
         hits: Vec::new(),
         hover: None,
         is_confirming_reset: false,
-        is_reset_done: false,
+        list_top: 0,
+        row_press: None,
+        row_drag: None,
+        is_confirming_page: false,
+        reset_done: None,
         done_timer: None,
     };
     WINDOW.with(|cell| *cell.borrow_mut() = Some(state));
@@ -928,7 +1344,7 @@ pub fn on_closed() {
 /// Hides the reset done cue a few seconds after a reset.
 pub fn hide_reset_note() {
     with_window(|state| {
-        state.is_reset_done = false;
+        state.reset_done = None;
         state.done_timer = None;
         state.invalidate();
     });
@@ -955,9 +1371,11 @@ pub fn on_apps_changed() {
     // Listing reads every app through Accessibility, so it runs with the borrow dropped.
     let listed = listed_apps(&settings);
     let has_access = apps::has_accessibility();
+    let has_screen_access = crate::glyphs::has_screen_access();
     with_window(|state| {
         state.apps = listed;
         state.has_access = has_access;
+        state.has_screen_access = has_screen_access;
         state.invalidate();
     });
 }
@@ -981,4 +1399,25 @@ pub fn capture_page_for_checks(page: usize, base: &str) -> bool {
         saved &= view.is_some_and(|view| surface::capture_view(&view, &format!("{base}_{name}.png")));
     }
     saved
+}
+
+/// Raises the reset confirm card, for "Reset all" or for "Settings only", for checks.
+pub fn ask_reset_for_checks(is_page: bool) {
+    with_window(|state| {
+        state.is_confirming_reset = true;
+        state.is_confirming_page = is_page;
+    });
+}
+
+/// Drags the app on Items row `from` to row `to`, as the mouse does, for checks.
+pub fn drag_for_checks(from: usize, to: usize) {
+    if with_window(|_| ()).is_none() {
+        let Some(settings) = app::settings() else {
+            return;
+        };
+        build(settings, ITEMS_PAGE);
+    }
+    if let Some(effects) = with_window(|state| state.drop_row(from, to)) {
+        run_effects(effects);
+    }
 }
