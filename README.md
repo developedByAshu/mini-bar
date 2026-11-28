@@ -80,19 +80,32 @@ A full menu bar hides the icons you need behind the notch. Mini Bar keeps the on
 
 ## Install
 
-1. Download `MiniBar-mac-arm64.zip` from [Releases](https://github.com/developedByAshu/mini-bar/releases/latest) and unzip it.
-2. Move **Mini Bar** to **Applications**, then open it. It must run from there to keep its own icon on the bar.
-3. macOS blocks it the first time. Open **System Settings**, **Privacy & Security**, choose **Open Anyway**, then open it again.
-4. Allow **Accessibility** and **Screen Recording** when Settings asks. Accessibility finds the apps that have menu bar icons. Screen Recording lets the Bar show each app's own menu bar icon instead of its Dock icon.
-5. To open it at login, turn on **Open at login** in Settings.
+Takes about a minute.
 
-Updates come from this page. Mini Bar checks GitHub daily (choose how often in Settings, or **Never**), installs only a signed release, and asks before installing it.
+**Mac** (Apple silicon)
 
-## Check your download
+1. Download [`MiniBar-mac-arm64.zip`](https://github.com/developedByAshu/mini-bar/releases/latest) and open it.
+2. Drag **Mini Bar** to **Applications**, then open it.
+3. Blocked the first time? Open **System Settings**, **Privacy & Security**, then **Open Anyway**.
+4. Allow **Accessibility** and **Screen Recording** when asked.
 
-Every release lists each file's SHA-256 in `SHA256SUMS.txt`, and that list is signed with the project's offline key. The app checks this itself before installing any update. For the first download you can check it by hand. You need OpenSSL 3: `brew install openssl` on Mac, and Git for Windows already includes it.
+Updates install themselves: the app asks you first and checks our signature.
 
-In Terminal (Mac) or Git Bash (Windows), in the folder with your download, set `TAG` to the release you downloaded:
+<details>
+<summary><b>Why those permissions, start at login</b></summary>
+<br>
+
+- **Accessibility** finds the apps that have menu bar icons. **Screen Recording** lets the Bar show each app's own icon instead of its Dock icon.
+- Mini Bar must run from **Applications** to keep its own icon on the bar.
+- **Start at login:** turn on **Open at login** in Settings.
+
+</details>
+
+<details>
+<summary><b>Check your download (optional)</b></summary>
+<br>
+
+The app checks every update itself. This checks your first download by hand. You need OpenSSL 3 (`brew install openssl` on Mac, included in Git for Windows). Run it in the folder with your download, with `TAG` set to its release:
 
 ```sh
 TAG=v0.3.1
@@ -106,7 +119,11 @@ tr -d '\r' < SHA256SUMS.txt | shasum -a 256 -c --ignore-missing
 
 Both must pass: `Signature Verified Successfully`, then `OK` beside your file. If either fails, do not open the file and please [open an issue](https://github.com/developedByAshu/mini-bar/issues).
 
-## Works on
+</details>
+
+<details>
+<summary><b>Works on</b></summary>
+<br>
 
 Tested on macOS 27 with Apple silicon. There is no version for Intel Macs. If something breaks, [open an issue](https://github.com/developedByAshu/mini-bar/issues).
 
@@ -119,13 +136,19 @@ killall MiniBar MiniBarHelper
 ```
 </details>
 
-## Privacy
+</details>
+
+<details>
+<summary><b>Privacy</b></summary>
+<br>
 
 - The only connection is the update check to GitHub: daily by default, set in Settings, or **Never**. It always asks before installing.
 - That check sends only the app's name. GitHub sees your IP address, as any website does.
 - Your choices are stored only on your Mac. No account, tracking, ads or server of mine.
 - With Screen Recording on, it captures only the icons it tucks away.
 - The code is all here, so you can check it yourself or ask an AI to.
+
+</details>
 
 ## Common questions
 
@@ -144,15 +167,16 @@ killall MiniBar MiniBarHelper
 <br>Only to show each app's real menu bar icon in the Bar and List. Without it, Mini Bar shows the apps' Dock icons instead.
 </details>
 
-## Build it yourself
-
 <details>
-<summary><b>Build from source</b></summary>
-<br>On a Mac with Apple silicon you need Rust and the Xcode command line tools. This runs the tests and builds <code>target/mac/MiniBar.app</code>:
+<summary><b>Build it yourself</b></summary>
+<br>
+
+On a Mac with Apple silicon you need Rust and the Xcode command line tools. This runs the tests and builds <code>target/mac/MiniBar.app</code>:
 
 ```
 ./mac/bundle.sh
 ```
+
 </details>
 
 ## Licence
