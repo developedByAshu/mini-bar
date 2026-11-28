@@ -96,7 +96,7 @@ const NAME_GAP: i32 = 16;
 
 /// What Mini Bar does and does not do with data, shown on the About page.
 const PRIVACY_LINES: [&str; 4] = [
-    "Only connects to GitHub to check for updates. Nothing about you is sent.",
+    "Checks GitHub for updates, sending only the app name. GitHub sees your IP.",
     "With Screen Recording on, it captures only the icons it tucks away.",
     "Your choices are stored only on this computer.",
     "No account, no tracking, no ads and no servers.",
