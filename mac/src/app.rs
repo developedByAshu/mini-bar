@@ -11,6 +11,7 @@ use crate::hider::Hider;
 use crate::reveal_ui::{self, PanelItem};
 use crate::{glyphs, menu_ui, settings_ui, status_icon, theme, updater};
 use minibar_shared::rules::{allow_list, apps_to_hide, is_large_screen, is_small_screen, rehide_after, sort_by_order, PanelScope};
+use minibar_shared::icon::IconStyle;
 use minibar_shared::settings::{Settings, ShowAs};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -67,6 +68,8 @@ struct App {
     apps_timer: Option<Retained<NSTimer>>,
     rehide_timer: Option<Retained<NSTimer>>,
     hover_timer: Option<Retained<NSTimer>>,
+    /// The style and open state the icon was last drawn with.
+    drawn_icon: Option<(IconStyle, bool)>,
     /// Steps left in check mode (MINIBAR_CHECK), oldest first.
     check_steps: Vec<CheckStep>,
 }
@@ -118,6 +121,7 @@ pub fn finish_startup() {
             apps_timer: None,
             rehide_timer: None,
             hover_timer: None,
+            drawn_icon: None,
             check_steps,
         });
     });
@@ -146,8 +150,14 @@ fn sync_hide(app: &mut App) {
     refresh_icon(app);
 }
 
-fn refresh_icon(app: &App) {
+fn refresh_icon(app: &mut App) {
     let is_open = app.is_panel_open || app.opened.is_some();
+    // Most changes (an app starting or quitting, a menu opening) leave the icon as it is, so it is only
+    // drawn again when it really changes.
+    if app.drawn_icon == Some((app.settings.icon_style, is_open)) {
+        return;
+    }
+    app.drawn_icon = Some((app.settings.icon_style, is_open));
     status_icon::update_status_icon(&app.status_item, app.settings.icon_style, is_open, app.settings.sections.is_empty());
 }
 
