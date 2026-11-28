@@ -208,7 +208,9 @@ fn finish_wait(token: u64, is_timeout: bool) {
 fn glyph_bitmap(image: *const CgImage, points: (f64, f64)) -> Option<(Retained<NSBitmapImageRep>, NSSize)> {
     // SAFETY: the image is a live CGImage, retained by the caller.
     let source: Option<Retained<NSBitmapImageRep>> = unsafe { msg_send![NSBitmapImageRep::alloc(), initWithCGImage: image] };
-    glyph_from_bitmap(&*source?, points)
+    // Reading and writing each pixel makes a few colour objects that wait for a pool; this one frees them
+    // per icon, so a batch of captures does not pile them up (about 0.5 MB an icon).
+    objc2::rc::autoreleasepool(|_| glyph_from_bitmap(&*source?, points))
 }
 
 /// Finds the glyph in a captured bitmap that covers `points_wide` points; see `glyph_bitmap`.
