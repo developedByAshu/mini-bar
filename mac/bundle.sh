@@ -24,9 +24,27 @@ if [ -f shared/assets/minibar.png ]; then
     done
     iconutil -c icns "$icons" -o "$app/Contents/Resources/MiniBar.icns"
 fi
-# Ad hoc signing pins macOS permissions (Accessibility) to one exact build, so every rebuild would lose
-# them. A requirement on the bundle id keeps them across rebuilds. The helper is signed first, as it
-# sits inside the app's signature.
-codesign --force --sign - -r='designated => identifier "com.developedbyashu.minibar.helper"' "$helper"
-codesign --force --sign - -r='designated => identifier "com.developedbyashu.minibar"' "$app"
+# Signs with the developer's code signing certificate when this Mac has it, with the hardened runtime.
+# The designated requirement names the bundle id and that certificate, so macOS permissions
+# (Accessibility, Screen Recording) carry across rebuilds and the updater can tell a real update by its
+# signer. Without the certificate it signs ad hoc, still with the hardened runtime, and the requirement
+# names the bundle id only. The helper is signed first, as it sits inside the app's signature.
+identity="${MAC_SIGN_IDENTITY:-developedByAshu Code Signing}"
+sign() {
+    bundle_id="$1" path="$2"
+    if [ -n "$leaf" ]; then
+        codesign --force --options runtime --sign "$identity" -r="designated => identifier \"$bundle_id\" and certificate leaf = H\"$leaf\"" "$path"
+    else
+        codesign --force --options runtime --sign - -r="designated => identifier \"$bundle_id\"" "$path"
+    fi
+}
+leaf=""
+if security find-identity -p codesigning | grep -qF "\"$identity\""; then
+    leaf="$(security find-certificate -c "$identity" -Z | awk '/SHA-1 hash:/ { print $3; exit }')"
+fi
+if [ -z "$leaf" ]; then
+    echo "WARNING: code signing identity \"$identity\" not found, signing ad hoc. Updates from a signed build will not install over this one." >&2
+fi
+sign com.developedbyashu.minibar.helper "$helper"
+sign com.developedbyashu.minibar "$app"
 echo "Built $root/$app"
