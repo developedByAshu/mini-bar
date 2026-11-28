@@ -90,9 +90,9 @@ pub fn is_large_screen(screen_width: f64, settings: &Settings) -> bool {
     screen_width >= f64::from(settings.small_screen_points)
 }
 
-/// Returns true when the screen holding the menu bar counts as small under the Behaviour setting.
+/// Returns true when the screen holding the menu bar is narrower than the "Large screen from" width.
 pub fn is_small_screen(screen_width: f64, settings: &Settings) -> bool {
-    settings.hides_on_small_screens && screen_width < f64::from(settings.small_screen_points)
+    !is_large_screen(screen_width, settings)
 }
 
 /// Returns the next re-hide delay on the Behaviour page's list, up or down from `seconds`, or None at
@@ -224,13 +224,11 @@ mod tests {
     }
 
     #[test]
-    fn small_screen_needs_the_setting_on() {
-        let mut settings = Settings::default();
+    fn small_screen_is_below_the_large_width() {
+        let settings = Settings::default();
         assert!(is_small_screen(1512.0, &settings));
         assert!(!is_small_screen(2560.0, &settings));
         assert!(!is_small_screen(f64::from(settings.small_screen_points), &settings));
-        settings.hides_on_small_screens = false;
-        assert!(!is_small_screen(1512.0, &settings));
     }
 
     #[test]

@@ -125,7 +125,6 @@ enum Row {
     MenuTextSize,
     BarSize,
     ListSize,
-    HideOnSmallScreens,
     SmallScreenWidth,
     ShowAllOnLargeScreens,
     ResetAll,
@@ -177,7 +176,6 @@ const BEHAVIOUR_ROWS: &[Row] = &[
     Row::Section("Screen size"),
     Row::ShowAllOnLargeScreens,
     Row::SmallScreenWidth,
-    Row::HideOnSmallScreens,
     Row::Section("Reset"),
     Row::ResetPage,
     Row::ResetAll,
@@ -215,7 +213,6 @@ enum Action {
     SetMenuFont(u32),
     SetBarSize(u32),
     SetListSize(u32),
-    ToggleSmallScreens,
     ToggleLargeScreens,
     SetSmallWidth(u32),
     AskReset,
@@ -481,7 +478,8 @@ impl SettingsWindow {
             }
             Row::Rehide => {
                 self.row_card(left, y, width, ROW_HEIGHT);
-                self.row_label(left, y, "Hide an opened app again after", "Never keeps it out until your next click");
+                let hint = format!("Never waits for your next click; {REHIDE_SECONDS_DEFAULT} s on a small screen");
+                self.row_label(left, y, "Hide an opened app again after", &hint);
                 let seconds = self.settings.rehide_seconds;
                 let label = rehide_label(seconds);
                 self.draw_stepper_to(left + width - 14, y, &label, (next_rehide(seconds, false), next_rehide(seconds, true)), true, Action::SetRehide);
@@ -535,11 +533,6 @@ impl SettingsWindow {
                 let points = self.settings.list_points;
                 self.draw_stepper(left + width - 14, y, (points, &format!("{points} pt")), (MENU_FONT_POINTS_MIN, MENU_FONT_POINTS_MAX, 1), true, Action::SetListSize);
             }
-            Row::HideOnSmallScreens => {
-                let is_on = self.settings.hides_on_small_screens;
-                let hint = format!("Even with Never, an app you open hides again after {REHIDE_SECONDS_DEFAULT} s on a small screen");
-                self.draw_toggle_row(left, y, width, ("Always hide again on small screens", &hint), is_on, Action::ToggleSmallScreens);
-            }
             Row::ShowAllOnLargeScreens => {
                 let is_on = self.settings.shows_all_on_large_screens;
                 let hint = "Show on click apps stay on the bar from the width below";
@@ -550,8 +543,7 @@ impl SettingsWindow {
                 let hint = main_screen_width().map_or_else(String::new, |width| format!("This screen is {width} pt wide"));
                 self.row_label(left, y, "Large screen from", &hint);
                 let points = self.settings.small_screen_points;
-                let is_on = self.settings.hides_on_small_screens || self.settings.shows_all_on_large_screens;
-                self.draw_stepper(left + width - 14, y, (points, &format!("{points} pt")), (SMALL_SCREEN_POINTS_MIN, SMALL_SCREEN_POINTS_MAX, SMALL_SCREEN_POINTS_STEP), is_on, Action::SetSmallWidth);
+                self.draw_stepper(left + width - 14, y, (points, &format!("{points} pt")), (SMALL_SCREEN_POINTS_MIN, SMALL_SCREEN_POINTS_MAX, SMALL_SCREEN_POINTS_STEP), true, Action::SetSmallWidth);
             }
             Row::ResetAll => self.draw_reset_row(left, y, width, ("Every setting", "Every app back to Always show, and every choice to its default"), "Reset all", Action::AskReset),
             Row::ResetPage => self.draw_reset_row(left, y, width, ("Settings only", "Every choice back to its default; your apps stay where they are"), "Reset", Action::AskResetPage),
@@ -991,10 +983,6 @@ impl SettingsWindow {
             }
             Action::SetListSize(points) => {
                 self.settings.list_points = points.clamp(MENU_FONT_POINTS_MIN, MENU_FONT_POINTS_MAX);
-                effects.apply = Some(self.settings.clone());
-            }
-            Action::ToggleSmallScreens => {
-                self.settings.hides_on_small_screens = !self.settings.hides_on_small_screens;
                 effects.apply = Some(self.settings.clone());
             }
             Action::ToggleLargeScreens => {

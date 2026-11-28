@@ -91,8 +91,6 @@ pub struct Settings {
     pub rehide_seconds: u32,
     /// Resting the pointer on the Mini Bar icon shows the hidden icons, as a click does.
     pub shows_on_hover: bool,
-    /// On a small screen the hidden icons tuck away at once and always come back after the delay.
-    pub hides_on_small_screens: bool,
     /// The width, in points, from which a screen counts as large (below it, small).
     pub small_screen_points: u32,
     /// On a large screen the Show on click apps stay on the bar; Never show apps stay hidden.
@@ -129,7 +127,6 @@ impl Default for Settings {
         Self {
             rehide_seconds: REHIDE_SECONDS_DEFAULT,
             shows_on_hover: false,
-            hides_on_small_screens: true,
             small_screen_points: SMALL_SCREEN_POINTS_DEFAULT,
             shows_all_on_large_screens: false,
             icon_style: IconStyle::default(),
@@ -164,7 +161,6 @@ impl Settings {
         let mut lines = vec![
             format!("rehide_seconds={}", self.rehide_seconds),
             format!("shows_on_hover={}", u8::from(self.shows_on_hover)),
-            format!("hides_on_small_screens={}", u8::from(self.hides_on_small_screens)),
             format!("small_screen_points={}", self.small_screen_points),
             format!("shows_all_on_large_screens={}", u8::from(self.shows_all_on_large_screens)),
             format!("icon_style={}", self.icon_style.number()),
@@ -191,7 +187,6 @@ impl Settings {
             match key {
                 "rehide_seconds" => settings.rehide_seconds = number_in(value, REHIDE_SECONDS_DEFAULT, REHIDE_SECONDS_MIN, REHIDE_SECONDS_MAX),
                 "shows_on_hover" => settings.shows_on_hover = value == "1",
-                "hides_on_small_screens" => settings.hides_on_small_screens = value == "1",
                 "small_screen_points" => settings.small_screen_points = number_in(value, SMALL_SCREEN_POINTS_DEFAULT, SMALL_SCREEN_POINTS_MIN, SMALL_SCREEN_POINTS_MAX),
                 "shows_all_on_large_screens" => settings.shows_all_on_large_screens = value == "1",
                 "icon_style" => settings.icon_style = IconStyle::from_number(value.parse().unwrap_or(0)),
@@ -261,7 +256,6 @@ mod tests {
         let settings = Settings {
             rehide_seconds: 25,
             shows_on_hover: true,
-            hides_on_small_screens: false,
             small_screen_points: 1400,
             shows_all_on_large_screens: true,
             icon_style: IconStyle::Eye,
