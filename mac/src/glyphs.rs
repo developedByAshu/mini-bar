@@ -168,10 +168,9 @@ pub fn capture_then(ids: &[String], hidden: &BTreeSet<String>, then: Box<dyn FnO
         // later, below Mini Bar's minimum), with a CGRect and a block taking a CGImage and an NSError.
         let _: () = unsafe { msg_send![class, captureImageInRect: rect, completionHandler: &*handler] };
     }
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_secs(CAPTURE_WAIT_SECONDS));
-        dispatch2::DispatchQueue::main().exec_async(move || finish_wait(token, true));
-    });
+    // A timer on the main queue, so no thread is started (and kept asleep) for every capture.
+    let deadline = dispatch2::DispatchTime::try_from(std::time::Duration::from_secs(CAPTURE_WAIT_SECONDS)).unwrap_or(dispatch2::DispatchTime::NOW);
+    let _ = dispatch2::DispatchQueue::main().after(deadline, move || finish_wait(token, true));
 }
 
 /// One capture came back: keeps its glyph, and runs the wait's follow-up once all are back.
