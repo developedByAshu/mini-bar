@@ -4,9 +4,12 @@ use minibar_shared::rules::is_plain_bundle_id;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::time::{Duration, Instant};
 
 /// Where the helper sits inside Mini Bar.app.
 const HELPER_PATH: &str = "../Helpers/MiniBarHelper.app/Contents/MacOS/MiniBarHelper";
+/// How long quitting waits for the helper to end the hide and exit before it is killed.
+const HELPER_EXIT_WAIT: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 pub struct Hider {
@@ -65,10 +68,19 @@ impl Hider {
 }
 
 impl Drop for Hider {
-    /// Closing the pipe makes the helper end the hide and exit.
+    /// Closing the pipe makes the helper end the hide and exit. A helper that has not exited within
+    /// `HELPER_EXIT_WAIT` is killed, so a stuck one cannot hold Mini Bar open; its hide ends with it.
     fn drop(&mut self) {
         if let Some((mut child, stdin)) = self.child.take() {
             drop(stdin);
+            let started = Instant::now();
+            while matches!(child.try_wait(), Ok(None)) {
+                if started.elapsed() >= HELPER_EXIT_WAIT {
+                    let _ = child.kill();
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
             let _ = child.wait();
         }
     }
