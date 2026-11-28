@@ -11,11 +11,11 @@ use crate::surface::{self, SettingsView, KEY_ESCAPE};
 use crate::delegate::delegate;
 use crate::theme::{apply_title_bar, current_theme, dark_theme, draw_made_with_love, light_theme, set_theme_choice, Theme};
 use crate::{app, startup, status_icon, updater};
-use minibar_shared::rules::sort_by_order;
+use minibar_shared::rules::{next_rehide, sort_by_order};
 use minibar_shared::update::{UpdateCheck, UPDATE_CHECKS};
 use minibar_shared::icon::{IconStyle, ICON_STYLES};
 use minibar_shared::settings::{
-    Section, Settings, ShowAs, WINDOW_THEMES, MENU_FONT_POINTS_MAX, MENU_FONT_POINTS_MIN, REHIDE_SECONDS_MAX, REHIDE_SECONDS_MIN, REHIDE_SECONDS_STEP, SMALL_SCREEN_POINTS_MAX, SMALL_SCREEN_POINTS_MIN,
+    Section, Settings, ShowAs, WINDOW_THEMES, MENU_FONT_POINTS_MAX, MENU_FONT_POINTS_MIN, REHIDE_SECONDS_DEFAULT, REHIDE_SECONDS_MAX, REHIDE_SECONDS_MIN, SMALL_SCREEN_POINTS_MAX, SMALL_SCREEN_POINTS_MIN,
     SMALL_SCREEN_POINTS_STEP,
 };
 use objc2::rc::Retained;
@@ -127,6 +127,7 @@ enum Row {
     ListSize,
     HideOnSmallScreens,
     SmallScreenWidth,
+    ShowAllOnLargeScreens,
     ResetAll,
     /// Resets every choice except where the apps go, as NetSpeedGauge's "Reset this page".
     ResetPage,
@@ -173,9 +174,10 @@ const BEHAVIOUR_ROWS: &[Row] = &[
     Row::Rehide,
     Row::Section("Windows"),
     Row::KeepOnTop,
-    Row::Section("Small screens"),
-    Row::HideOnSmallScreens,
+    Row::Section("Screen size"),
+    Row::ShowAllOnLargeScreens,
     Row::SmallScreenWidth,
+    Row::HideOnSmallScreens,
     Row::Section("Reset"),
     Row::ResetPage,
     Row::ResetAll,
@@ -214,6 +216,7 @@ enum Action {
     SetBarSize(u32),
     SetListSize(u32),
     ToggleSmallScreens,
+    ToggleLargeScreens,
     SetSmallWidth(u32),
     AskReset,
     /// Asks before "Reset settings only", as before "Reset all".
@@ -481,7 +484,7 @@ impl SettingsWindow {
                 self.row_label(left, y, "Hide an opened app again after", "Never keeps it out until your next click");
                 let seconds = self.settings.rehide_seconds;
                 let label = rehide_label(seconds);
-                self.draw_stepper(left + width - 14, y, (seconds, &label), (REHIDE_SECONDS_MIN, REHIDE_SECONDS_MAX, REHIDE_SECONDS_STEP), true, Action::SetRehide);
+                self.draw_stepper_to(left + width - 14, y, &label, (next_rehide(seconds, false), next_rehide(seconds, true)), true, Action::SetRehide);
             }
             Row::ShowOnHover => {
                 let is_on = self.settings.shows_on_hover;
@@ -534,14 +537,20 @@ impl SettingsWindow {
             }
             Row::HideOnSmallScreens => {
                 let is_on = self.settings.hides_on_small_screens;
-                self.draw_toggle_row(left, y, width, ("Auto-hide on small screens", "There an opened app always hides again, even with Never"), is_on, Action::ToggleSmallScreens);
+                let hint = format!("Even with Never, an app you open hides again after {REHIDE_SECONDS_DEFAULT} s on a small screen");
+                self.draw_toggle_row(left, y, width, ("Always hide again on small screens", &hint), is_on, Action::ToggleSmallScreens);
+            }
+            Row::ShowAllOnLargeScreens => {
+                let is_on = self.settings.shows_all_on_large_screens;
+                let hint = "Show on click apps stay on the bar from the width below";
+                self.draw_toggle_row(left, y, width, ("Show all icons on large screens", hint), is_on, Action::ToggleLargeScreens);
             }
             Row::SmallScreenWidth => {
                 self.row_card(left, y, width, ROW_HEIGHT);
                 let hint = main_screen_width().map_or_else(String::new, |width| format!("This screen is {width} pt wide"));
-                self.row_label(left, y, "A screen is small below", &hint);
+                self.row_label(left, y, "Large screen from", &hint);
                 let points = self.settings.small_screen_points;
-                let is_on = self.settings.hides_on_small_screens;
+                let is_on = self.settings.hides_on_small_screens || self.settings.shows_all_on_large_screens;
                 self.draw_stepper(left + width - 14, y, (points, &format!("{points} pt")), (SMALL_SCREEN_POINTS_MIN, SMALL_SCREEN_POINTS_MAX, SMALL_SCREEN_POINTS_STEP), is_on, Action::SetSmallWidth);
             }
             Row::ResetAll => self.draw_reset_row(left, y, width, ("Every setting", "Every app back to Always show, and every choice to its default"), "Reset all", Action::AskReset),
@@ -794,14 +803,22 @@ impl SettingsWindow {
     /// Draws a minus and plus pair around the value, as NetSpeedGauge's size stepper. At either end of its
     /// range, or while the row is switched off, a button looks switched off and cannot be clicked.
     fn draw_stepper(&mut self, right: i32, y: i32, (value, label): (u32, &str), (min, max, step): (u32, u32, u32), is_enabled: bool, action_for: fn(u32) -> Action) {
+        let down = (value > min).then(|| value.saturating_sub(step).max(min));
+        let up = (value < max).then(|| (value + step).min(max));
+        self.draw_stepper_to(right, y, label, (down, up), is_enabled, action_for);
+    }
+
+    /// Draws a stepper whose minus and plus go to the given values; None greys that button out.
+    fn draw_stepper_to(&mut self, right: i32, y: i32, label: &str, (down, up): (Option<u32>, Option<u32>), is_enabled: bool, action_for: fn(u32) -> Action) {
         let theme = self.theme;
         let (size, top) = (30, y + 10);
         let value_width = 76;
         let plus_x = right - size;
         let minus_x = plus_x - value_width - size;
-        let buttons = [(minus_x, ICON_MINUS, value.saturating_sub(step).max(min), is_enabled && value > min), (plus_x, ICON_PLUS, (value + step).min(max), is_enabled && value < max)];
-        for (x, icon, new_value, is_active) in buttons {
-            let action = action_for(new_value);
+        let buttons = [(minus_x, ICON_MINUS, down), (plus_x, ICON_PLUS, up)];
+        for (x, icon, new_value) in buttons {
+            let is_active = is_enabled && new_value.is_some();
+            let action = action_for(new_value.unwrap_or_default());
             let radius = CARD_RADIUS as f32;
             if is_active {
                 let fill = if self.is_hover(action) { theme.button_hover } else { theme.button };
@@ -978,6 +995,10 @@ impl SettingsWindow {
             }
             Action::ToggleSmallScreens => {
                 self.settings.hides_on_small_screens = !self.settings.hides_on_small_screens;
+                effects.apply = Some(self.settings.clone());
+            }
+            Action::ToggleLargeScreens => {
+                self.settings.shows_all_on_large_screens = !self.settings.shows_all_on_large_screens;
                 effects.apply = Some(self.settings.clone());
             }
             Action::SetSmallWidth(points) => {

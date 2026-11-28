@@ -10,7 +10,7 @@ use crate::delegate::{current_event_asks_for_menu, current_event_has_option, del
 use crate::hider::Hider;
 use crate::reveal_ui::{self, PanelItem};
 use crate::{glyphs, menu_ui, settings_ui, status_icon, theme, updater};
-use minibar_shared::rules::{allow_list, apps_to_hide, is_small_screen, rehide_after, sort_by_order, PanelScope};
+use minibar_shared::rules::{allow_list, apps_to_hide, is_large_screen, is_small_screen, rehide_after, sort_by_order, PanelScope};
 use minibar_shared::settings::{Settings, ShowAs};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -136,7 +136,7 @@ fn tucked_ids(settings: &Settings) -> Vec<String> {
 
 /// Sends the helper the hide for the current state and redraws the icon. Runs after every change.
 fn sync_hide(app: &mut App) {
-    let to_hide = apps_to_hide(&app.settings, app.opened.as_deref());
+    let to_hide = hidden_now(app);
     let running = running_ui_ids();
     app.known.extend(running.iter().cloned());
     app.hider.apply(allow_list(&running, &app.known, &to_hide, OWN_ID));
@@ -183,7 +183,7 @@ fn open_app(app: &mut App, bundle_id: String, is_right: bool) {
 
 /// Captures the opened app's icon while it is on the bar (so its glyph is fresh), then presses it.
 pub fn on_press_opened() {
-    let Some(Some((id, hidden))) = with_app(|app| app.opened.clone().filter(|_| app.press_tries_left > 0).map(|id| (id, apps_to_hide(&app.settings, app.opened.as_deref())))) else {
+    let Some(Some((id, hidden))) = with_app(|app| app.opened.clone().filter(|_| app.press_tries_left > 0).map(|id| (id, hidden_now(app)))) else {
         return;
     };
     let ids = [id.clone()];
@@ -219,6 +219,15 @@ fn screen_width(app: &App) -> Option<f64> {
 
 fn is_on_small_screen(app: &App) -> bool {
     screen_width(app).is_some_and(|width| is_small_screen(width, &app.settings))
+}
+
+fn is_on_large_screen(app: &App) -> bool {
+    screen_width(app).is_some_and(|width| is_large_screen(width, &app.settings))
+}
+
+/// Returns the apps to keep off the bar right now, for this screen and the app opened from the panel.
+fn hidden_now(app: &App) -> BTreeSet<String> {
+    apps_to_hide(&app.settings, app.opened.as_deref(), is_on_large_screen(app))
 }
 
 /// Opens the Bar or List without a click (hover, check mode), unless nothing is set to hide.
@@ -358,12 +367,14 @@ pub fn on_hover_fired() {
     }
 }
 
-/// A display came or went, or changed size: on a small screen, tuck the opened app away at once.
+/// A display came or went, or changed size: on a small screen, tuck the opened app away at once, and
+/// apply the hide for the new width, which can move the Show on click apps on or off the bar.
 pub fn on_screens_changed() {
     with_app(|app| {
         if app.opened.is_some() && is_on_small_screen(app) {
             close_opened(app);
         }
+        sync_hide(app);
     });
 }
 
@@ -409,7 +420,7 @@ pub fn apply_settings(settings: Settings) -> bool {
         settings.save();
         theme::set_theme_choice(settings.window_theme);
         let before = tucked_ids(&app.settings);
-        let hidden_now = apps_to_hide(&app.settings, app.opened.as_deref());
+        let hidden_now = hidden_now(app);
         app.settings = settings;
         (tucked_ids(&app.settings).into_iter().filter(|id| !before.contains(id)).collect::<Vec<_>>(), hidden_now)
     });
