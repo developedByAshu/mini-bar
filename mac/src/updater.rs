@@ -7,7 +7,7 @@
 
 use crate::delegate::{main_thread, start_timer};
 use crate::{app, settings_ui};
-use minibar_shared::update::{checksum_for, is_check_due, is_newer, parse_release, Release};
+use minibar_shared::update::{checksum_for, is_allowed_url, is_check_due, is_newer, parse_release, Release};
 use minibar_shared::APP_VERSION;
 use objc2::sel;
 use objc2_app_kit::NSApplication;
@@ -135,14 +135,20 @@ fn work_folder() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join("Library/Caches/MiniBar/update")
 }
 
-/// Runs curl and returns its output, or None when the request failed.
+/// The curl options every request starts with: no curlrc, https only (redirects too), quiet on success.
+const CURL_BASE: [&str; 6] = ["-q", "--proto", "=https", "--proto-redir", "=https", "-fsSL"];
+
+/// Runs curl and returns its output, or None when the request failed or the URL is not an allowed host.
 fn fetch(url: &str) -> Option<Vec<u8>> {
-    let output = Command::new(CURL).args(["-fsSL", "--max-time", "30", "-H", USER_AGENT, "-H", "Accept: application/vnd.github+json", url]).output().ok()?;
+    if !is_allowed_url(url) {
+        return None;
+    }
+    let output = Command::new(CURL).args(CURL_BASE).args(["--max-time", "30", "-H", USER_AGENT, "-H", "Accept: application/vnd.github+json", "--", url]).output().ok()?;
     output.status.success().then_some(output.stdout)
 }
 
 fn download(url: &str, to: &Path) -> bool {
-    Command::new(CURL).args(["-fsSL", "--max-time", "300", "-H", USER_AGENT, "-o"]).arg(to).arg(url).status().is_ok_and(|status| status.success())
+    is_allowed_url(url) && Command::new(CURL).args(CURL_BASE).args(["--max-time", "300", "-H", USER_AGENT, "-o"]).arg(to).args(["--", url]).status().is_ok_and(|status| status.success())
 }
 
 /// Returns a file's SHA-256 in lower case hex.
@@ -164,7 +170,7 @@ fn find_and_prepare() -> Outcome {
     let Some(reply) = fetch(&feed) else {
         // GitHub answers 404 when no release is published, which curl reports as a failure too; a
         // second look tells the two apart.
-        let is_reachable = Command::new(CURL).args(["-sS", "-o", "/dev/null", "--max-time", "15", "-H", USER_AGENT, &feed]).status().is_ok_and(|status| status.success());
+        let is_reachable = is_allowed_url(&feed) && Command::new(CURL).args(["-q", "--proto", "=https", "--proto-redir", "=https", "-sS", "-o", "/dev/null", "--max-time", "15", "-H", USER_AGENT, "--", &feed]).status().is_ok_and(|status| status.success());
         return if is_reachable { Outcome::NoRelease } else { Outcome::Failed("Could not reach GitHub. It will try again later.".to_string()) };
     };
     let text = String::from_utf8_lossy(&reply);
