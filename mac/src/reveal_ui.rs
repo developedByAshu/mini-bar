@@ -8,6 +8,11 @@
 use crate::canvas::{self, mix, Align};
 use crate::delegate::main_thread;
 use crate::menu_ui::{place_menu_window, Metrics};
+
+/// Room added to each Bar icon's width, split either side of it: the gap between two icons.
+const BAR_TILE_ROOM: i32 = 16;
+/// Room past the menu's own padding at each end of the Bar.
+const BAR_END_ROOM: i32 = 6;
 use crate::theme::theme_for;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -161,12 +166,12 @@ impl RevealView {
     /// the menu bar's own height. The menu adds a few points of its own above and below.
     fn bar_tile(metrics: &Metrics) -> (i32, i32, i32) {
         let icon = (f64::from(metrics.row_height) * 0.62).round() as i32;
-        (icon, icon + 10, icon + 4)
+        (icon, icon + BAR_TILE_ROOM, icon + 4)
     }
 
     /// The Bar's room at each end, left and right only.
     fn bar_side(metrics: &Metrics) -> i32 {
-        metrics.padding + 2
+        metrics.padding + BAR_END_ROOM
     }
 
     fn size(&self) -> (i32, i32) {
@@ -223,7 +228,7 @@ impl RevealView {
     fn tile_widths(&self) -> Vec<i32> {
         let metrics = self.metrics();
         let (icon, tile_width, _) = Self::bar_tile(&metrics);
-        self.ivars().items.borrow().iter().map(|item| item.glyph.as_ref().map_or(tile_width, |glyph| (glyph_size(glyph, icon).0 + 12).max(tile_width))).collect()
+        self.ivars().items.borrow().iter().map(|item| item.glyph.as_ref().map_or(tile_width, |glyph| (glyph_size(glyph, icon).0 + BAR_TILE_ROOM).max(tile_width))).collect()
     }
 
     fn point_of(&self, event: &NSEvent) -> NSPoint {
