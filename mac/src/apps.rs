@@ -237,11 +237,15 @@ pub fn menu_bar_item_rect(bundle_id: &str) -> Option<(f64, f64, f64, f64)> {
         return None;
     }
     let running = NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(bundle_id));
-    let app = running.iter().next()?;
+    item_rect_of(running.iter().next()?.processIdentifier())
+}
+
+/// Returns where the app with process `pid` has its first menu bar icon; see `menu_bar_item_rect`.
+fn item_rect_of(pid: i32) -> Option<(f64, f64, f64, f64)> {
     // SAFETY: every element copied here is released before returning; the AXValues are read into
     // matching CGPoint and CGSize layouts (two f64 each).
     unsafe {
-        let application = AXUIElementCreateApplication(app.processIdentifier());
+        let application = AXUIElementCreateApplication(pid);
         if application.is_null() {
             return None;
         }
@@ -277,13 +281,19 @@ pub fn menu_bar_item_rect(bundle_id: &str) -> Option<(f64, f64, f64, f64)> {
 
 /// Returns where every running app's first menu bar icon is, by bundle id, for telling a drawn icon from
 /// a hidden one: macOS keeps reporting a position for an icon it hid, and that spot overlaps another.
+/// Background-only apps cannot show an icon, so they are not asked, and each app is asked by its own
+/// process rather than looked up again by id.
 pub fn all_menu_bar_item_rects() -> Vec<(String, (f64, f64, f64, f64))> {
+    if !has_accessibility() {
+        return Vec::new();
+    }
     NSWorkspace::sharedWorkspace()
         .runningApplications()
         .iter()
-        .filter_map(|app| app.bundleIdentifier().map(|id| id.to_string()))
-        .filter(|id| id != OWN_ID && id != HELPER_ID)
-        .filter_map(|id| menu_bar_item_rect(&id).map(|rect| (id, rect)))
+        .filter(|app| app.activationPolicy() != NSApplicationActivationPolicy::Prohibited)
+        .filter_map(|app| app.bundleIdentifier().map(|id| (id.to_string(), app.processIdentifier())))
+        .filter(|(id, _)| id != OWN_ID && id != HELPER_ID)
+        .filter_map(|(id, pid)| item_rect_of(pid).map(|rect| (id, rect)))
         .collect()
 }
 
