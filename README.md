@@ -14,10 +14,14 @@ Tucks menu bar icons away behind one small icon. A free, light Mac app for macOS
   time you open one). Without it, they show the apps' Dock icons. Each person who installs Mini Bar
   allows it themselves; macOS may ask to reopen Mini Bar after allowing.
 - Click an app there to open its menu: Mini Bar lets just that app back on the bar and presses its icon.
-  It hides again 10 seconds later (0 to 60, or never), once its menu is closed and the pointer is off the bar.
+  It hides again 10 seconds later (1, 2, 3, 5 up to 60 seconds, or never), once its menu is closed and the pointer
+  is off the bar.
 - **Drag** the rows on the Items page to set the order; the Bar and the List both follow it.
 - Tucked away icons are never all put back at once: on a small screen macOS 27 folds icons away again
   when too many are out.
+- **Show all icons on large screens** (Behaviour, off by default) keeps the Show on click apps on the bar
+  on a wide screen and tucks them into Mini Bar on a narrower one, such as a laptop away from its monitor.
+  The width is set by "Large screen from" (1600 pt by default); Never show apps stay hidden everywhere.
 - **Right-click** opens Settings (⌘,) and Quit (⌘Q), the only way into Settings.
 - Mini Bar checks GitHub for a new release (daily by default) and installs it itself, after checking
   its SHA-256.
@@ -36,7 +40,7 @@ Tucks menu bar icons away behind one small icon. A free, light Mac app for macOS
 | 1 | General | Open at login, update checks and Check now |
 | 2 | Items | Every menu bar app and its section, in your order |
 | 3 | Appearance | Window theme (same as system, light, dark), the icon (Mini Bar, Dots, Eye, Stack, Dot), Bar, List and right-click menu sizes |
-| 4 | Behaviour | Bar or List, open on hover, how long an opened app stays out, keep windows on top, auto-hide on small screens, Reset settings only, Reset all |
+| 4 | Behaviour | Bar or List, open on hover, how long an opened app stays out, keep windows on top, show all icons on large screens, large screen width, always hide again on small screens, Reset settings only, Reset all |
 | 5 | About | Version, privacy, developer |
 
 ## How hiding works on macOS 27
