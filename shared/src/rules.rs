@@ -244,4 +244,16 @@ mod tests {
         let settings = Settings { rehide_seconds: 30, ..Settings::default() };
         assert_eq!(rehide_after(&settings, true), Some(30));
     }
+
+    #[test]
+    fn only_plain_bundle_ids_pass() {
+        assert!(is_plain_bundle_id("com.apple.Safari"));
+        assert!(is_plain_bundle_id("org.my-app.Thing2"));
+        assert!(!is_plain_bundle_id(""));
+        assert!(!is_plain_bundle_id("a,b"));
+        assert!(!is_plain_bundle_id("a b"));
+        assert!(!is_plain_bundle_id("a\nshow"));
+        assert!(!is_plain_bundle_id("a_b"));
+    }
 }
+

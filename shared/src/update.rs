@@ -246,4 +246,88 @@ mod tests {
         assert_eq!(checksum_for(&text, "MiniBar-mac-arm64.zip"), Some("a".repeat(64)));
         assert_eq!(checksum_for("short  MiniBar-mac-arm64.zip", "MiniBar-mac-arm64.zip"), None);
     }
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    /// A test key pair and the hex of a signature over `sums`.
+    fn signed(sums: &[u8], seed: u8) -> (String, String) {
+        use ed25519_dalek::{Signer, SigningKey};
+        let key = SigningKey::from_bytes(&[seed; 32]);
+        (hex(key.verifying_key().as_bytes()), hex(&key.sign(sums).to_bytes()))
+    }
+
+    #[test]
+    fn good_signature_is_accepted() {
+        let sums = b"abc  MiniBar-mac-arm64.zip\n";
+        let (key, signature) = signed(sums, 7);
+        assert!(is_signed_by(sums, &signature, &key));
+        assert!(is_signed_by(sums, &format!("{signature}\n"), &key));
+    }
+
+    #[test]
+    fn bad_signature_is_refused() {
+        let sums = b"abc  MiniBar-mac-arm64.zip\n";
+        let (key, signature) = signed(sums, 7);
+        let flipped = format!("{}{}", if signature.starts_with('0') { '1' } else { '0' }, &signature[1..]);
+        assert!(!is_signed_by(sums, &flipped, &key));
+        assert!(!is_signed_by(sums, &"0".repeat(128), &key));
+        assert!(!is_signed_by(sums, &"zz".repeat(64), &key));
+    }
+
+    #[test]
+    fn wrong_key_is_refused() {
+        let sums = b"abc  MiniBar-mac-arm64.zip\n";
+        let (_, signature) = signed(sums, 7);
+        let (other_key, _) = signed(sums, 8);
+        assert!(!is_signed_by(sums, &signature, &other_key));
+        assert!(!is_release_signed(sums, &signature));
+    }
+
+    #[test]
+    fn truncated_hex_is_refused() {
+        let sums = b"abc  MiniBar-mac-arm64.zip\n";
+        let (key, signature) = signed(sums, 7);
+        assert!(!is_signed_by(sums, &signature[..126], &key));
+        assert!(!is_signed_by(sums, &signature, &key[..62]));
+        assert!(!is_signed_by(sums, "", &key));
+    }
+
+    #[test]
+    fn tampered_sums_are_refused() {
+        let sums = b"abc  MiniBar-mac-arm64.zip\n";
+        let (key, signature) = signed(sums, 7);
+        assert!(!is_signed_by(b"abd  MiniBar-mac-arm64.zip\n", &signature, &key));
+        assert!(!is_signed_by(b"abc  MiniBar-mac-arm64.zip", &signature, &key));
+    }
+
+    #[test]
+    fn release_key_is_well_formed() {
+        assert!(hex_bytes::<32>(RELEASE_PUBLIC_KEY).is_some_and(|key| VerifyingKey::from_bytes(&key).is_ok()));
+    }
+
+    #[test]
+    fn only_allowed_hosts_pass() {
+        assert!(is_allowed_url("https://api.github.com/repos/developedByAshu/mini-bar/releases/latest"));
+        assert!(is_allowed_url("https://github.com/developedByAshu/mini-bar/releases/download/v1/x.zip"));
+        assert!(is_allowed_url("https://objects.githubusercontent.com/a"));
+        assert!(is_allowed_url("https://release-assets.githubusercontent.com/a"));
+        assert!(is_allowed_url("https://raw.githubusercontent.com/developedByAshu/mini-bar/main/signatures/v1.sig"));
+        assert!(!is_allowed_url("http://github.com/developedByAshu/mini-bar"));
+        assert!(!is_allowed_url("https://github.com/someone/mini-bar"));
+        assert!(!is_allowed_url("https://api.github.com/repos/other/x"));
+        assert!(!is_allowed_url("https://github.com.evil.example/developedByAshu/"));
+        assert!(!is_allowed_url("https://github.com/developedByAshu/x y"));
+        assert!(!is_allowed_url("file:///etc/passwd"));
+    }
+
+    #[test]
+    fn signature_url_needs_a_plain_tag() {
+        assert_eq!(signature_url("v0.2.4").as_deref(), Some("https://raw.githubusercontent.com/developedByAshu/mini-bar/main/signatures/v0.2.4.sig"));
+        assert_eq!(signature_url("../x"), None);
+        assert_eq!(signature_url("v1?x"), None);
+        assert_eq!(signature_url(""), None);
+    }
 }
+

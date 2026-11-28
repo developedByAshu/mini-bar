@@ -156,5 +156,6 @@ mod tests {
         assert_eq!(parse_order("hide "), Some(Order::Hide(vec![])));
         assert_eq!(parse_order("nonsense"), None);
         assert_eq!(parse_order("hidden a"), None);
+        assert_eq!(parse_order("hide a.b,c d,e_f,g-h"), Some(Order::Hide(vec!["a.b".into(), "g-h".into()])));
     }
 }
