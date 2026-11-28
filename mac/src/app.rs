@@ -19,6 +19,7 @@ use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSEvent, NSMen
 use objc2_foundation::{NSRect, NSTimer};
 use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 
 const HOVER_DELAY_SECONDS: f64 = 0.45;
 /// When the re-hide time comes while the pointer is on the menu bar (say, in the opened app's menu), it
@@ -207,7 +208,7 @@ fn press_opened(id: &str) {
             app.press_tries_left = 0;
         }
     });
-    if std::env::var_os("MINIBAR_CHECK").is_some() {
+    if is_check_mode() {
         eprintln!("check: pressed {id}: {pressed}");
     }
 }
@@ -283,7 +284,7 @@ pub fn on_menu_opening(menu: &NSMenu) {
     }) else {
         return;
     };
-    if std::env::var_os("MINIBAR_CHECK").is_some() {
+    if is_check_mode() {
         eprintln!("check: menu opening as {kind:?}");
     }
     let is_panel = matches!(kind, MenuKind::Panel(_));
@@ -313,7 +314,7 @@ pub fn on_menu_opening(menu: &NSMenu) {
 
 /// The menu closed, by a pick, Escape or a click outside: opens the picked app, if any.
 pub fn on_menu_closed() {
-    if std::env::var_os("MINIBAR_CHECK").is_some() {
+    if is_check_mode() {
         eprintln!("check: menu closed");
     }
     with_app(|app| {
@@ -471,12 +472,12 @@ enum CheckStep {
     Quit,
 }
 
-/// Check mode, for testing without the mouse: MINIBAR_CHECK is a comma list of steps run two seconds
-/// apart, each printed to stderr: "click", "option" (an Option-click), "capture:N", "pick:N",
-/// "drag:A:B" (Items rows), "close", "open:<bundle id>", "settings:N" (paints settings page N to MINIBAR_CHECK_DIR/settings_N_dark.png
-/// and _light.png), "update" and "quit".
+/// Check mode, for testing without the mouse (debug builds only): MINIBAR_CHECK is a comma list of
+/// steps run two seconds apart, each printed to stderr: "click", "option" (an Option-click),
+/// "capture:N", "pick:N", "drag:A:B" (Items rows), "close", "open:<bundle id>", "settings:N" (paints
+/// settings page N to MINIBAR_CHECK_DIR/settings_N_dark.png and _light.png), "update" and "quit".
 fn check_steps_from_env() -> Vec<CheckStep> {
-    let Ok(text) = std::env::var("MINIBAR_CHECK") else {
+    let Some(text) = test_switch("MINIBAR_CHECK") else {
         return Vec::new();
     };
     let number = |value: &str| value.parse::<usize>().ok();
@@ -509,8 +510,33 @@ fn start_check_if_asked() {
     }
 }
 
+/// Reads a test-only switch from the environment. Only debug builds read them, so nothing can drive a
+/// release build or make it write files.
+#[cfg(debug_assertions)]
+pub fn test_switch(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
+#[cfg(not(debug_assertions))]
+pub fn test_switch(_name: &str) -> Option<String> {
+    None
+}
+
+/// Returns true in check mode (MINIBAR_CHECK, debug builds only).
+pub fn is_check_mode() -> bool {
+    test_switch("MINIBAR_CHECK").is_some()
+}
+
+/// Where check mode writes its pictures: MINIBAR_CHECK_DIR, or a folder only this user can open in the
+/// user's cache folder.
 fn check_folder() -> String {
-    std::env::var("MINIBAR_CHECK_DIR").unwrap_or_else(|_| "/tmp".to_string())
+    if let Some(folder) = test_switch("MINIBAR_CHECK_DIR") {
+        return folder;
+    }
+    let folder = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default().join("Library/Caches/MiniBar/check");
+    let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder);
+    let _ = std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700));
+    folder.to_string_lossy().into_owned()
 }
 
 pub fn on_check_step() {

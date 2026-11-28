@@ -108,7 +108,7 @@ fn check_if_due(is_launch: bool) {
         return;
     };
     // Check mode runs never reach the network, so tests stay offline.
-    if std::env::var_os("MINIBAR_CHECK").is_some() && std::env::var_os("MINIBAR_UPDATE_FEED").is_none() {
+    if app::is_check_mode() && app::test_switch("MINIBAR_UPDATE_FEED").is_none() {
         return;
     }
     if is_check_due(settings.update_check, settings.last_update_check, now(), is_launch) {
@@ -173,7 +173,8 @@ fn bundle_id_of(app_path: &Path) -> Option<String> {
 }
 
 fn find_and_prepare() -> Outcome {
-    let feed = std::env::var("MINIBAR_UPDATE_FEED").unwrap_or_else(|_| LATEST_RELEASE_URL.to_string());
+    // Debug builds can point the check at another feed; it must still be an allowed GitHub host.
+    let feed = app::test_switch("MINIBAR_UPDATE_FEED").unwrap_or_else(|| LATEST_RELEASE_URL.to_string());
     let Some(reply) = fetch(&feed) else {
         // GitHub answers 404 when no release is published, which curl reports as a failure too; a
         // second look tells the two apart.
