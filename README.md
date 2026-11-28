@@ -21,7 +21,9 @@ Tucks menu bar icons away behind one small icon. A free, light Mac app for macOS
   when too many are out.
 - **Show all icons on large screens** (Behaviour, off by default) keeps the Show on click apps on the bar
   on a wide screen and tucks them into Mini Bar on a narrower one, such as a laptop away from its monitor.
-  The width is set by "Large screen from" (1600 pt by default); Never show apps stay hidden everywhere.
+  The width is set by "Large screen from" (1600 pt by default; click the number to type one, such as 2560).
+  Never show apps stay hidden everywhere. With every app on the bar, a click on the fridge says
+  "All apps are on the menu bar"; a right click still gives Settings and Quit.
 - **Right-click** opens Settings (⌘,) and Quit (⌘Q), the only way into Settings.
 - Mini Bar checks GitHub for a new release (daily by default) and installs it itself, after checking
   its SHA-256.
