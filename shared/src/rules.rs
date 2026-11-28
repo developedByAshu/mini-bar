@@ -4,7 +4,7 @@
 //! apps (and the system's own items) keep their icons. So each state turns into the set of apps to
 //! hide, and the allow list is every running app minus that set.
 
-use crate::settings::{Section, Settings, REHIDE_SECONDS_DEFAULT};
+use crate::settings::{Section, Settings, REHIDE_CHOICES, REHIDE_SECONDS_DEFAULT};
 use std::collections::BTreeSet;
 
 /// Which tucked away apps the Bar or List shows: a click shows the Show on click apps, an Option-click
@@ -34,9 +34,16 @@ impl PanelScope {
 }
 
 /// Returns the apps whose icons stay away: every tucked away app, bar the one opened from the Bar or
-/// List (`opened`), which is let back for a moment so its own menu can open.
-pub fn apps_to_hide(settings: &Settings, opened: Option<&str>) -> BTreeSet<String> {
-    settings.sections.iter().filter(|(id, section)| **section != Section::Shown && Some(id.as_str()) != opened).map(|(id, _)| id.clone()).collect()
+/// List (`opened`), which is let back for a moment so its own menu can open. On a large screen with
+/// "Show all icons on large screens" on, the Show on click apps stay on the bar too.
+pub fn apps_to_hide(settings: &Settings, opened: Option<&str>, is_large: bool) -> BTreeSet<String> {
+    let shows_on_click_apps = is_large && settings.shows_all_on_large_screens;
+    settings
+        .sections
+        .iter()
+        .filter(|(id, section)| **section != Section::Shown && Some(id.as_str()) != opened && !(shows_on_click_apps && **section == Section::Hidden))
+        .map(|(id, _)| id.clone())
+        .collect()
 }
 
 /// Sorts items into the user's order: ids found in `order` first, in that order, then the rest by name.
@@ -78,9 +85,24 @@ pub fn allow_list(running: &BTreeSet<String>, known: &BTreeSet<String>, to_hide:
     Some(allowed.into_iter().collect())
 }
 
+/// Returns true when the screen holding the menu bar is at least the "Large screen from" width.
+pub fn is_large_screen(screen_width: f64, settings: &Settings) -> bool {
+    screen_width >= f64::from(settings.small_screen_points)
+}
+
 /// Returns true when the screen holding the menu bar counts as small under the Behaviour setting.
 pub fn is_small_screen(screen_width: f64, settings: &Settings) -> bool {
     settings.hides_on_small_screens && screen_width < f64::from(settings.small_screen_points)
+}
+
+/// Returns the next re-hide delay on the Behaviour page's list, up or down from `seconds`, or None at
+/// the end. A saved value between two choices (an older 25 s) steps to its neighbour on the list.
+pub fn next_rehide(seconds: u32, is_up: bool) -> Option<u32> {
+    if is_up {
+        REHIDE_CHOICES.iter().copied().find(|choice| *choice > seconds)
+    } else {
+        REHIDE_CHOICES.iter().rev().copied().find(|choice| *choice < seconds)
+    }
 }
 
 /// Returns how long icons stay out, or None to keep them out until the next click. A small screen
@@ -112,9 +134,9 @@ mod tests {
     #[test]
     fn every_tucked_app_hides_bar_the_opened_one() {
         let settings = settings_with(&[("a", Section::Hidden), ("b", Section::AlwaysHidden), ("c", Section::Shown)]);
-        assert_eq!(apps_to_hide(&settings, None), set(&["a", "b"]));
-        assert_eq!(apps_to_hide(&settings, Some("b")), set(&["a"]));
-        assert_eq!(apps_to_hide(&settings, Some("c")), set(&["a", "b"]));
+        assert_eq!(apps_to_hide(&settings, None, false), set(&["a", "b"]));
+        assert_eq!(apps_to_hide(&settings, Some("b"), false), set(&["a"]));
+        assert_eq!(apps_to_hide(&settings, Some("c"), false), set(&["a", "b"]));
     }
 
     #[test]
@@ -172,6 +194,33 @@ mod tests {
         assert_eq!(allow_list(&set(&[OWN, "c"]), &set(&[]), &set(&[OWN]), OWN), None);
         let allowed = allow_list(&set(&[OWN, "a"]), &set(&[]), &set(&[OWN, "a"]), OWN).unwrap();
         assert_eq!(allowed, vec![OWN.to_string()]);
+    }
+
+    #[test]
+    fn large_screens_keep_show_on_click_apps_when_asked() {
+        let mut settings = settings_with(&[("a", Section::Hidden), ("b", Section::AlwaysHidden)]);
+        assert_eq!(apps_to_hide(&settings, None, true), set(&["a", "b"]), "off: a large screen hides as before");
+        settings.shows_all_on_large_screens = true;
+        assert_eq!(apps_to_hide(&settings, None, true), set(&["b"]), "on: only Never show stays hidden");
+        assert_eq!(apps_to_hide(&settings, None, false), set(&["a", "b"]), "on, small screen: both hide");
+    }
+
+    #[test]
+    fn large_screen_starts_at_the_set_width() {
+        let settings = Settings::default();
+        assert!(is_large_screen(2560.0, &settings));
+        assert!(is_large_screen(f64::from(settings.small_screen_points), &settings));
+        assert!(!is_large_screen(1512.0, &settings));
+    }
+
+    #[test]
+    fn rehide_steps_through_the_list() {
+        assert_eq!(next_rehide(0, true), Some(1));
+        assert_eq!(next_rehide(3, true), Some(5));
+        assert_eq!(next_rehide(1, false), Some(0));
+        assert_eq!(next_rehide(60, true), None);
+        assert_eq!(next_rehide(0, false), None);
+        assert_eq!((next_rehide(25, true), next_rehide(25, false)), (Some(30), Some(20)), "an old value steps onto the list");
     }
 
     #[test]

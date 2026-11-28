@@ -12,7 +12,8 @@ const TEMP_FILE_NAME: &str = "settings.txt.tmp";
 pub const REHIDE_SECONDS_DEFAULT: u32 = 10;
 pub const REHIDE_SECONDS_MIN: u32 = 0;
 pub const REHIDE_SECONDS_MAX: u32 = 60;
-pub const REHIDE_SECONDS_STEP: u32 = 5;
+/// The delays the Behaviour page steps through: short ones one by one for quick hands, then wider gaps.
+pub const REHIDE_CHOICES: [u32; 11] = [0, 1, 2, 3, 5, 10, 15, 20, 30, 45, 60];
 
 /// A screen narrower than this, in points, counts as small.
 pub const SMALL_SCREEN_POINTS_DEFAULT: u32 = 1600;
@@ -92,8 +93,10 @@ pub struct Settings {
     pub shows_on_hover: bool,
     /// On a small screen the hidden icons tuck away at once and always come back after the delay.
     pub hides_on_small_screens: bool,
-    /// The width, in points, below which a screen counts as small.
+    /// The width, in points, from which a screen counts as large (below it, small).
     pub small_screen_points: u32,
+    /// On a large screen the Show on click apps stay on the bar; Never show apps stay hidden.
+    pub shows_all_on_large_screens: bool,
     /// The look of the Mini Bar icon.
     pub icon_style: IconStyle,
     /// App bundle id to its section. Apps not listed are shown.
@@ -128,6 +131,7 @@ impl Default for Settings {
             shows_on_hover: false,
             hides_on_small_screens: true,
             small_screen_points: SMALL_SCREEN_POINTS_DEFAULT,
+            shows_all_on_large_screens: false,
             icon_style: IconStyle::default(),
             sections: BTreeMap::new(),
             menu_font_points: MENU_FONT_POINTS_DEFAULT,
@@ -162,6 +166,7 @@ impl Settings {
             format!("shows_on_hover={}", u8::from(self.shows_on_hover)),
             format!("hides_on_small_screens={}", u8::from(self.hides_on_small_screens)),
             format!("small_screen_points={}", self.small_screen_points),
+            format!("shows_all_on_large_screens={}", u8::from(self.shows_all_on_large_screens)),
             format!("icon_style={}", self.icon_style.number()),
             format!("menu_font_points={}", self.menu_font_points),
             format!("show_as={}", self.show_as.number()),
@@ -188,6 +193,7 @@ impl Settings {
                 "shows_on_hover" => settings.shows_on_hover = value == "1",
                 "hides_on_small_screens" => settings.hides_on_small_screens = value == "1",
                 "small_screen_points" => settings.small_screen_points = number_in(value, SMALL_SCREEN_POINTS_DEFAULT, SMALL_SCREEN_POINTS_MIN, SMALL_SCREEN_POINTS_MAX),
+                "shows_all_on_large_screens" => settings.shows_all_on_large_screens = value == "1",
                 "icon_style" => settings.icon_style = IconStyle::from_number(value.parse().unwrap_or(0)),
                 "menu_font_points" => settings.menu_font_points = number_in(value, MENU_FONT_POINTS_DEFAULT, MENU_FONT_POINTS_MIN, MENU_FONT_POINTS_MAX),
                 "bar_points" => settings.bar_points = number_in(value, BAR_POINTS_DEFAULT, MENU_FONT_POINTS_MIN, MENU_FONT_POINTS_MAX),
@@ -257,6 +263,7 @@ mod tests {
             shows_on_hover: true,
             hides_on_small_screens: false,
             small_screen_points: 1400,
+            shows_all_on_large_screens: true,
             icon_style: IconStyle::Eye,
             sections,
             menu_font_points: 11,
