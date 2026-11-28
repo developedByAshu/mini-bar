@@ -1,13 +1,14 @@
-//! Check for updates: asks GitHub for Mini Bar's latest release, and when it is newer, downloads the
-//! zip, checks it against the release's SHA256SUMS, unpacks it, checks it is Mini Bar, then quits and
-//! lets a small script swap the app in place and open it again.
+//! Check for updates: asks GitHub for Mini Bar's latest release, and when it is newer, downloads its
+//! SHA256SUMS and checks the release key's signature on them, then downloads the zip, checks it against
+//! those sums, unpacks it, checks it is Mini Bar signed by the same certificate as this copy, then quits
+//! and lets a small script swap the app in place and open it again.
 //!
 //! The network work runs on a background thread through /usr/bin/curl, so there is no HTTP library;
 //! results come back to the main thread. Nothing about the user is sent: only the plain request.
 
 use crate::delegate::{main_thread, start_timer};
 use crate::{app, settings_ui};
-use minibar_shared::update::{checksum_for, is_allowed_url, is_check_due, is_newer, parse_release, Release};
+use minibar_shared::update::{checksum_for, is_allowed_url, is_check_due, is_newer, is_release_signed, parse_release, signature_url, Release};
 use minibar_shared::APP_VERSION;
 use objc2::sel;
 use objc2_app_kit::NSApplication;
@@ -183,19 +184,44 @@ fn find_and_prepare() -> Outcome {
     let version = tag.trim_start_matches(['v', 'V']).to_string();
     set_status(Status::Downloading(version.clone()));
     dispatch2::DispatchQueue::main().exec_async(settings_ui::refresh);
-    match prepare(&version, &zip_url, &sums_url) {
+    match prepare(&version, &tag, &zip_url, &sums_url) {
         Ok(new_app) => Outcome::Ready { version, new_app },
         Err(reason) => Outcome::Failed(reason.to_string()),
     }
 }
 
+/// Returns an app's designated requirement as codesign prints it, or None when it is not signed.
+fn designated_requirement(app_path: &Path) -> Option<String> {
+    let output = Command::new("/usr/bin/codesign").args(["-d", "-r-"]).arg(app_path).output().ok()?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let requirement = text.lines().find_map(|line| line.strip_prefix("designated => "))?.trim().to_string();
+    (output.status.success() && !requirement.is_empty()).then_some(requirement)
+}
+
+/// Returns true when the new copy's signature is whole and it is signed the same way as this copy: the
+/// same designated requirement, and the new copy meets this copy's requirement.
+fn is_signed_like_this_copy(new_app: &Path) -> bool {
+    let is_valid = Command::new("/usr/bin/codesign").args(["--verify", "--deep", "--strict"]).arg(new_app).status().is_ok_and(|status| status.success());
+    let this_copy = PathBuf::from(NSBundle::mainBundle().bundlePath().to_string());
+    let (Some(ours), Some(theirs)) = (designated_requirement(&this_copy), designated_requirement(new_app)) else {
+        return false;
+    };
+    let meets_ours = Command::new("/usr/bin/codesign").args(["--verify", "--deep", "--strict"]).arg(format!("-R={ours}")).arg(new_app).status().is_ok_and(|status| status.success());
+    is_valid && ours == theirs && meets_ours
+}
+
 /// Downloads, checks and unpacks a release. Returns the new Mini Bar.app, ready to swap in.
-fn prepare(version: &str, zip_url: &str, sums_url: &str) -> Result<PathBuf, &'static str> {
+fn prepare(version: &str, tag: &str, zip_url: &str, sums_url: &str) -> Result<PathBuf, &'static str> {
     let folder = work_folder().join(version);
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).map_err(|_| "Could not make a folder for the download.")?;
     let zip = folder.join(ZIP_NAME);
     let sums = fetch(sums_url).ok_or("Could not download the checksum.")?;
+    // A release without a good signature is skipped; the next check tries again.
+    let signature = signature_url(tag).and_then(|url| fetch(&url)).ok_or("The update has no signature yet. It will try again later.")?;
+    if !is_release_signed(&sums, &String::from_utf8_lossy(&signature)) {
+        return Err("The update's signature did not check out, so it was not installed.");
+    }
     let expected = checksum_for(&String::from_utf8_lossy(&sums), ZIP_NAME).ok_or("The release has no checksum for the app.")?;
     if !download(zip_url, &zip) {
         return Err("Could not download the update.");
@@ -212,9 +238,8 @@ fn prepare(version: &str, zip_url: &str, sums_url: &str) -> Result<PathBuf, &'st
     if bundle_id_of(&new_app).as_deref() != Some(APP_ID) {
         return Err("The download is not Mini Bar, so it was not installed.");
     }
-    let is_signed = Command::new("/usr/bin/codesign").args(["--verify", "--deep"]).arg(&new_app).status().is_ok_and(|status| status.success());
-    if !is_signed {
-        return Err("The update's signature did not check out, so it was not installed.");
+    if !is_signed_like_this_copy(&new_app) {
+        return Err("The update is not signed like this copy of Mini Bar, so it was not installed.");
     }
     Ok(new_app)
 }
