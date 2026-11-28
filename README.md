@@ -102,6 +102,10 @@ Updates install themselves: the app asks you first and checks our signature.
 </details>
 
 <details>
+<summary><b>More: Check your download, works on, privacy</b></summary>
+<br>
+
+<details>
 <summary><b>Check your download (optional)</b></summary>
 <br>
 
@@ -147,6 +151,8 @@ killall MiniBar MiniBarHelper
 - Your choices are stored only on your Mac. No account, tracking, ads or server of mine.
 - With Screen Recording on, it captures only the icons it tucks away.
 - The code is all here, so you can check it yourself or ask an AI to.
+
+</details>
 
 </details>
 
