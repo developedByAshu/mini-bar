@@ -5,7 +5,9 @@ use crate::{app, settings_ui, updater};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, Sel};
 use objc2::{define_class, msg_send, sel, AllocAnyThread, MainThreadMarker, MainThreadOnly};
-use objc2_app_kit::{NSApplication, NSApplicationDelegate, NSEventModifierFlags, NSEventType, NSMenu, NSMenuDelegate, NSWindowDelegate, NSWorkspace};
+use objc2_app_kit::{
+    NSApplication, NSApplicationDelegate, NSControl, NSControlTextEditingDelegate, NSEventModifierFlags, NSEventType, NSMenu, NSMenuDelegate, NSTextFieldDelegate, NSTextView, NSWindowDelegate, NSWorkspace,
+};
 use objc2_foundation::{NSDictionary, NSKeyValueObservingOptions, NSNotification, NSNotificationCenter, NSObjectNSKeyValueObserverRegistration, NSString, NSTimer};
 use std::cell::OnceCell;
 use std::ffi::c_void;
@@ -49,6 +51,22 @@ define_class!(
             app::on_menu_closed();
         }
     }
+
+    // The width box on the Behaviour page: Return saves the typed width, Escape keeps the old one.
+    unsafe impl NSControlTextEditingDelegate for AppDelegate {
+        #[unsafe(method(control:textView:doCommandBySelector:))]
+        fn control_do_command(&self, _control: &NSControl, _text_view: &NSTextView, command: Sel) -> bool {
+            if command == sel!(insertNewline:) {
+                settings_ui::on_width_key(true)
+            } else if command == sel!(cancelOperation:) {
+                settings_ui::on_width_key(false)
+            } else {
+                false
+            }
+        }
+    }
+
+    unsafe impl NSTextFieldDelegate for AppDelegate {}
 
     unsafe impl NSWindowDelegate for AppDelegate {
         #[unsafe(method(windowWillClose:))]

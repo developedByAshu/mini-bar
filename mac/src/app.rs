@@ -38,6 +38,8 @@ enum MenuKind {
     Settings,
     /// The Bar or the List, from a left click.
     Panel(PanelScope),
+    /// A note that every app is already on the bar, from a left click when nothing is tucked away.
+    AllShown,
 }
 
 struct App {
@@ -225,6 +227,12 @@ fn is_on_large_screen(app: &App) -> bool {
     screen_width(app).is_some_and(|width| is_large_screen(width, &app.settings))
 }
 
+/// Returns true when "Show all icons on large screens" is on and this screen is large, so the Show on
+/// click apps are already on the bar and a left click has nothing to reveal.
+fn shows_every_app(app: &App) -> bool {
+    app.settings.shows_all_on_large_screens && is_on_large_screen(app)
+}
+
 /// Returns the apps to keep off the bar right now, for this screen and the app opened from the panel.
 fn hidden_now(app: &App) -> BTreeSet<String> {
     apps_to_hide(&app.settings, app.opened.as_deref(), is_on_large_screen(app))
@@ -232,7 +240,7 @@ fn hidden_now(app: &App) -> BTreeSet<String> {
 
 /// Opens the Bar or List without a click (hover, check mode), unless nothing is set to hide.
 fn open_panel(scope: PanelScope) {
-    if with_app(|app| !app.settings.sections.is_empty()) == Some(true) {
+    if with_app(|app| !app.settings.sections.is_empty() && !shows_every_app(app)) == Some(true) {
         open_menu(MenuKind::Panel(scope));
     }
 }
@@ -260,8 +268,12 @@ pub fn on_menu_opening(menu: &NSMenu) {
         let kind = app.forced_kind.take().unwrap_or_else(|| {
             if current_event_asks_for_menu() {
                 MenuKind::Settings
+            } else if current_event_has_option() {
+                MenuKind::Panel(PanelScope::All)
+            } else if shows_every_app(app) {
+                MenuKind::AllShown
             } else {
-                MenuKind::Panel(PanelScope::for_click(current_event_has_option()))
+                MenuKind::Panel(PanelScope::OnClick)
             }
         });
         if matches!(kind, MenuKind::Panel(_)) {
@@ -277,6 +289,7 @@ pub fn on_menu_opening(menu: &NSMenu) {
     let is_panel = matches!(kind, MenuKind::Panel(_));
     match kind {
         MenuKind::Settings => menu_ui::show_menu(menu, settings.menu_font_points),
+        MenuKind::AllShown => menu_ui::show_all_shown_note(menu, settings.menu_font_points),
         MenuKind::Panel(_) if settings.sections.is_empty() => {
             menu.removeAllItems();
             return;

@@ -33,7 +33,12 @@ enum MenuRow {
     Quit,
     /// The top padding, matching the bottom one the Quit row carries.
     Spacer,
+    /// A line of muted text that only informs: no hover, no action.
+    Note,
 }
+
+/// What a left click shows when every app is already on the bar.
+const ALL_SHOWN_NOTE: &str = "All apps are on the menu bar";
 
 pub struct Metrics {
     pub body: Font,
@@ -178,7 +183,7 @@ impl MenuRowView {
         let metrics = Metrics::new(font_points);
         let height = match row {
             // The last row carries the menu's bottom padding, as in NetSpeedGauge.
-            MenuRow::Quit => metrics.row_height + metrics.padding,
+            MenuRow::Quit | MenuRow::Note => metrics.row_height + metrics.padding,
             MenuRow::Spacer => metrics.padding,
             MenuRow::Settings => metrics.row_height,
         };
@@ -207,6 +212,11 @@ impl MenuRowView {
             return;
         }
         let (row_height, padding) = (metrics.row_height, metrics.padding);
+        if matches!(row, MenuRow::Note) {
+            canvas::symbol(metrics.icon_center_x, row_height / 2, "checkmark.circle", metrics.icon_points, theme.muted);
+            canvas::text(metrics.label_x, metrics.label_top, ALL_SHOWN_NOTE, &metrics.body, theme.muted, Align::Left);
+            return;
+        }
         let right = width - metrics.right_inset;
         let is_highlighted = self.ivars().is_mouse_inside.get();
         if is_highlighted {
@@ -224,7 +234,7 @@ impl MenuRowView {
 
     /// Runs the row's own hidden item, which holds its action and shortcut, then closes the menu.
     fn clicked(&self) {
-        if matches!(self.ivars().row, MenuRow::Spacer) {
+        if matches!(self.ivars().row, MenuRow::Spacer | MenuRow::Note) {
             return;
         }
         let Some(panel) = self.enclosingMenuItem() else {
@@ -263,11 +273,24 @@ fn popup_width(metrics: &Metrics) -> i32 {
 /// Fills the menu with Settings and Quit drawn inside ONE panel item, as NetSpeedGauge does. Each row
 /// keeps a hidden item of its own, so its action and shortcut (⌘, and ⌘Q) work while the menu is open.
 pub fn show_menu(menu: &NSMenu, font_points: u32) {
-    menu.removeAllItems();
-    let metrics = Metrics::new(font_points);
-    let width = popup_width(&metrics);
-    let rows = RefCell::new(Vec::<Retained<MenuRowView>>::new());
+    let width = popup_width(&Metrics::new(font_points));
     let list = [(action_item(None, ""), MenuRow::Spacer), (settings_item(), MenuRow::Settings), (action_item(Some(sel!(terminate:)), "q"), MenuRow::Quit)];
+    fill_menu(menu, list, width, font_points);
+}
+
+/// Fills the menu with one line saying every app is already on the bar, for a left click when nothing is
+/// tucked away. The right click still gives Settings and Quit.
+pub fn show_all_shown_note(menu: &NSMenu, font_points: u32) {
+    let metrics = Metrics::new(font_points);
+    let width = metrics.label_x + canvas::text_width(ALL_SHOWN_NOTE, &metrics.body) + metrics.right_inset;
+    let list = [(action_item(None, ""), MenuRow::Spacer), (action_item(None, ""), MenuRow::Note)];
+    fill_menu(menu, list, width, font_points);
+}
+
+/// Puts the rows, each with its hidden item, into one panel item that fills the menu.
+fn fill_menu<const N: usize>(menu: &NSMenu, list: [(Retained<NSMenuItem>, MenuRow); N], width: i32, font_points: u32) {
+    menu.removeAllItems();
+    let rows = RefCell::new(Vec::<Retained<MenuRowView>>::new());
     for (index, (item, row)) in list.into_iter().enumerate() {
         item.setHidden(true);
         item.setAllowsKeyEquivalentWhenHidden(true);

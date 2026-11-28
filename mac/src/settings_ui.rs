@@ -19,9 +19,12 @@ use minibar_shared::settings::{
     SMALL_SCREEN_POINTS_STEP,
 };
 use objc2::rc::Retained;
-use objc2::{sel, MainThreadOnly};
-use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSControlStateValueOff, NSControlStateValueOn, NSImage, NSMenu, NSMenuItem, NSWindow, NSWorkspace};
-use objc2_foundation::{NSPoint, NSString, NSTimer, NSURL};
+use objc2::runtime::AnyObject;
+use objc2::{sel, MainThreadOnly, Message};
+use objc2_app_kit::{
+    NSApplication, NSApplicationActivationPolicy, NSControlStateValueOff, NSControlStateValueOn, NSFocusRingType, NSImage, NSMenu, NSMenuItem, NSTextAlignment, NSTextField, NSWindow, NSWorkspace,
+};
+use objc2_foundation::{NSPoint, NSRect, NSSize, NSString, NSTimer, NSURL};
 use std::cell::RefCell;
 
 const WINDOW_TITLE: &str = "Mini Bar Settings";
@@ -215,6 +218,8 @@ enum Action {
     SetListSize(u32),
     ToggleLargeScreens,
     SetSmallWidth(u32),
+    /// A click on the width's value: type a width instead of stepping to it.
+    EditWidth,
     AskReset,
     /// Asks before "Reset settings only", as before "Reset all".
     AskResetPage,
@@ -292,6 +297,8 @@ struct Effects {
     applies_theme: bool,
     window_level: Option<isize>,
     checks_updates: bool,
+    /// The width value to type into: its left, top, width and height in the view.
+    edits_width: Option<(i32, i32, i32, i32)>,
 }
 
 struct SettingsWindow {
@@ -320,6 +327,8 @@ struct SettingsWindow {
     /// The reset row showing its "done" cue, for a few seconds after a reset.
     reset_done: Option<Action>,
     done_timer: Option<Retained<NSTimer>>,
+    /// The box over the "Large screen from" value while a width is being typed.
+    width_field: Option<Retained<NSTextField>>,
 }
 
 thread_local! {
@@ -346,6 +355,17 @@ fn privacy_height() -> i32 {
 /// Splits a note into its two lines.
 fn split_note(text: &'static str) -> (&'static str, &'static str) {
     text.split_once('\n').unwrap_or((text, ""))
+}
+
+/// A stepper's button size, its value's width, and how far below the row's top it sits.
+const STEPPER_BUTTON: i32 = 30;
+const STEPPER_VALUE_WIDTH: i32 = 76;
+const STEPPER_TOP: i32 = 10;
+
+/// Returns where a stepper whose right edge is `right` shows its value: left, top, width and height.
+fn stepper_value_area(right: i32, y: i32) -> (i32, i32, i32, i32) {
+    let left = right - STEPPER_BUTTON - STEPPER_VALUE_WIDTH;
+    (left, y + STEPPER_TOP, STEPPER_VALUE_WIDTH, STEPPER_BUTTON)
 }
 
 fn rehide_label(seconds: u32) -> String {
@@ -544,6 +564,8 @@ impl SettingsWindow {
                 self.row_label(left, y, "Large screen from", &hint);
                 let points = self.settings.small_screen_points;
                 self.draw_stepper(left + width - 14, y, (points, &format!("{points} pt")), (SMALL_SCREEN_POINTS_MIN, SMALL_SCREEN_POINTS_MAX, SMALL_SCREEN_POINTS_STEP), true, Action::SetSmallWidth);
+                let (left, top, value_width, height) = stepper_value_area(left + width - 14, y);
+                self.add_hit(left, top, value_width, height, Action::EditWidth);
             }
             Row::ResetAll => self.draw_reset_row(left, y, width, ("Every setting", "Every app back to Always show, and every choice to its default"), "Reset all", Action::AskReset),
             Row::ResetPage => self.draw_reset_row(left, y, width, ("Settings only", "Every choice back to its default; your apps stay where they are"), "Reset", Action::AskResetPage),
@@ -803,8 +825,8 @@ impl SettingsWindow {
     /// Draws a stepper whose minus and plus go to the given values; None greys that button out.
     fn draw_stepper_to(&mut self, right: i32, y: i32, label: &str, (down, up): (Option<u32>, Option<u32>), is_enabled: bool, action_for: fn(u32) -> Action) {
         let theme = self.theme;
-        let (size, top) = (30, y + 10);
-        let value_width = 76;
+        let (size, top) = (STEPPER_BUTTON, y + STEPPER_TOP);
+        let value_width = STEPPER_VALUE_WIDTH;
         let plus_x = right - size;
         let minus_x = plus_x - value_width - size;
         let buttons = [(minus_x, ICON_MINUS, down), (plus_x, ICON_PLUS, up)];
@@ -985,6 +1007,9 @@ impl SettingsWindow {
                 self.settings.list_points = points.clamp(MENU_FONT_POINTS_MIN, MENU_FONT_POINTS_MAX);
                 effects.apply = Some(self.settings.clone());
             }
+            Action::EditWidth => {
+                effects.edits_width = self.hits.iter().find(|hit| hit.action == action).map(|hit| (hit.x, hit.y, hit.width, hit.height));
+            }
             Action::ToggleLargeScreens => {
                 self.settings.shows_all_on_large_screens = !self.settings.shows_all_on_large_screens;
                 effects.apply = Some(self.settings.clone());
@@ -1163,6 +1188,9 @@ fn run_effects(effects: Effects) {
     if let Some((index, x, bottom)) = effects.opens_section_menu {
         open_section_menu(index, x, bottom);
     }
+    if let Some(area) = effects.edits_width {
+        start_width_edit(area);
+    }
     if effects.starts_done_timer {
         let timer = start_timer(RESET_NOTE_SECONDS, sel!(hideResetNote:), false);
         with_window(|state| {
@@ -1203,6 +1231,7 @@ pub fn on_mouse_exit() {
 
 /// A press: remembers an Items row under it, which may become a drag.
 pub fn on_mouse_down(x: i32, y: i32) {
+    end_width_edit(false);
     with_window(|state| state.press_at(x, y));
 }
 
@@ -1227,6 +1256,7 @@ pub fn on_click(x: i32, y: i32) {
 
 /// Scrolls the page by the distance the trackpad or wheel reports.
 pub fn on_scroll(delta: i32) {
+    end_width_edit(false);
     with_window(|state| {
         if state.is_confirming_reset {
             return;
@@ -1283,6 +1313,7 @@ fn build(settings: Settings, page: usize) -> Retained<NSWindow> {
         is_confirming_page: false,
         reset_done: None,
         done_timer: None,
+        width_field: None,
     };
     WINDOW.with(|cell| *cell.borrow_mut() = Some(state));
     window
@@ -1339,6 +1370,76 @@ fn sync_dock_entry() {
 }
 
 /// Forgets the window once it closes, so the next open shows fresh rows.
+/// Puts a box over the width's value, holding the width selected, so a new one can be typed.
+fn start_width_edit((left, top, width, height): (i32, i32, i32, i32)) {
+    end_width_edit(false);
+    let Some((window, view, points, font, theme)) = with_window(|state| (state.window.clone(), state.view.clone(), state.settings.small_screen_points, state.fonts.body.ns_font().retain(), state.theme)) else {
+        return;
+    };
+    let field = NSTextField::textFieldWithString(&NSString::from_str(&points.to_string()), main_thread());
+    field.setBezeled(false);
+    field.setBordered(false);
+    field.setDrawsBackground(true);
+    field.setBackgroundColor(Some(&canvas::color(theme.button)));
+    field.setTextColor(Some(&canvas::color(theme.text)));
+    field.setFocusRingType(NSFocusRingType::None);
+    field.setFont(Some(&font));
+    field.setAlignment(NSTextAlignment::Center);
+    if let Some(cell) = field.cell() {
+        cell.setUsesSingleLineMode(true);
+        cell.setScrollable(true);
+        cell.setSendsActionOnEndEditing(false);
+    }
+    // The value's text is one line high, centred in the box like the drawn value.
+    let line = field.intrinsicContentSize().height.ceil() as i32;
+    field.setFrame(NSRect::new(NSPoint::new(f64::from(left), f64::from(top + (height - line) / 2)), NSSize::new(f64::from(width), f64::from(line))));
+    let target = delegate();
+    let target: &AnyObject = target.as_ref();
+    // SAFETY: the delegate lives for the whole app and answers Return and Escape for the box.
+    unsafe {
+        let _: () = objc2::msg_send![&*field, setDelegate: target];
+    }
+    view.addSubview(&field);
+    window.makeFirstResponder(Some(&field));
+    // SAFETY: a nil sender is allowed; the box is in the window, so it can take the selection.
+    unsafe { field.selectText(None) };
+    with_window(|state| state.width_field = Some(field));
+}
+
+/// Closes the width box. With `saves`, its number becomes the width, kept inside the allowed range;
+/// a box holding no number changes nothing.
+fn end_width_edit(saves: bool) {
+    let Some(field) = with_window(|state| state.width_field.take()).flatten() else {
+        return;
+    };
+    let typed: String = field.stringValue().to_string().chars().filter(char::is_ascii_digit).collect();
+    field.removeFromSuperview();
+    let Some(window) = with_window(|state| state.window.clone()) else {
+        return;
+    };
+    window.makeFirstResponder(None);
+    if let (true, Ok(points)) = (saves, typed.parse::<u32>()) {
+        let changed = with_window(|state| {
+            state.settings.small_screen_points = points.clamp(SMALL_SCREEN_POINTS_MIN, SMALL_SCREEN_POINTS_MAX);
+            state.settings.clone()
+        });
+        if let Some(settings) = changed {
+            run_effects(Effects { apply: Some(settings), ..Effects::default() });
+        }
+    }
+    with_window(|state| state.invalidate());
+}
+
+/// Return or Escape in the width box: Return saves the typed width, Escape keeps the old one. Returns
+/// true when the key was handled here.
+pub fn on_width_key(is_return: bool) -> bool {
+    if with_window(|state| state.width_field.is_some()) != Some(true) {
+        return false;
+    }
+    end_width_edit(is_return);
+    true
+}
+
 pub fn on_closed() {
     let closed = WINDOW.with(|cell| cell.try_borrow_mut().ok().and_then(|mut state| state.take()));
     if let Some(state) = closed {
