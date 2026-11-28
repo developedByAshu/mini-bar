@@ -1,7 +1,8 @@
 //! Check for updates: asks GitHub for Mini Bar's latest release, and when it is newer, downloads its
 //! SHA256SUMS and checks the release key's signature on them, then downloads the zip, checks it against
 //! those sums, unpacks it, checks it is Mini Bar signed by the same certificate as this copy, then quits
-//! and lets a small script swap the app in place and open it again.
+//! and asks whether to install it. Install quits and lets a small script swap the app in place and open
+//! it again; Later keeps the download and asks again at the next check.
 //!
 //! The network work runs on a background thread through /usr/bin/curl, so there is no HTTP library;
 //! results come back to the main thread. Nothing about the user is sent: only the plain request.
@@ -11,7 +12,7 @@ use crate::{app, settings_ui};
 use minibar_shared::update::{checksum_for, is_allowed_url, is_check_due, is_newer, is_release_signed, parse_release, signature_url, Release};
 use minibar_shared::APP_VERSION;
 use objc2::sel;
-use objc2_app_kit::NSApplication;
+use objc2_app_kit::{NSAlert, NSAlertFirstButtonReturn, NSApplication};
 use objc2_foundation::{NSBundle, NSDate, NSDateFormatter, NSString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -35,11 +36,15 @@ enum Status {
     UpToDate,
     Downloading(String),
     Installing(String),
+    /// Downloaded and checked, waiting for the person to say Install.
+    Waiting(String),
     NoRelease,
     Failed(String),
 }
 
 static STATUS: Mutex<Status> = Mutex::new(Status::Idle);
+/// An update put off with Later: its version and the checked new copy, offered again at the next check.
+static WAITING: Mutex<Option<(String, PathBuf)>> = Mutex::new(None);
 
 fn status() -> Status {
     STATUS.lock().map(|status| status.clone()).unwrap_or(Status::Idle)
@@ -69,6 +74,7 @@ pub fn status_text() -> String {
         Status::Checking => "Checking...".to_string(),
         Status::Downloading(version) => format!("Downloading {version}..."),
         Status::Installing(version) => format!("Installing {version}, Mini Bar opens again in a moment"),
+        Status::Waiting(version) => format!("Version {version} is ready, it asks again at the next check"),
         Status::UpToDate => format!("Up to date ({APP_VERSION})"),
         Status::NoRelease => format!("No release published yet ({APP_VERSION})"),
         Status::Failed(reason) => reason,
@@ -182,6 +188,13 @@ fn find_and_prepare() -> Outcome {
         return Outcome::UpToDate;
     }
     let version = tag.trim_start_matches(['v', 'V']).to_string();
+    // A copy put off with Later is offered again without a second download, if it still checks out.
+    let waiting = WAITING.lock().ok().and_then(|waiting| waiting.clone());
+    if let Some((waiting_version, new_app)) = waiting.filter(|(waiting_version, new_app)| *waiting_version == version && new_app.is_dir()) {
+        if is_signed_like_this_copy(&new_app) {
+            return Outcome::Ready { version: waiting_version, new_app };
+        }
+    }
     set_status(Status::Downloading(version.clone()));
     dispatch2::DispatchQueue::main().exec_async(settings_ui::refresh);
     match prepare(&version, &tag, &zip_url, &sums_url) {
@@ -256,6 +269,14 @@ fn finish(outcome: Outcome) {
         Outcome::NoRelease => set_status(Status::NoRelease),
         Outcome::Failed(reason) => set_status(Status::Failed(reason)),
         Outcome::Ready { version, new_app } => {
+            if let Ok(mut waiting) = WAITING.lock() {
+                *waiting = Some((version.clone(), new_app.clone()));
+            }
+            if !asks_to_install(&version) {
+                set_status(Status::Waiting(version));
+                settings_ui::refresh();
+                return;
+            }
             set_status(Status::Installing(version));
             settings_ui::refresh();
             if !swap_and_relaunch(&new_app) {
@@ -264,6 +285,18 @@ fn finish(outcome: Outcome) {
         }
     }
     settings_ui::refresh();
+}
+
+/// Asks "Mini Bar <version> is ready. Install now?" and returns true for Install, false for Later.
+fn asks_to_install(version: &str) -> bool {
+    let marker = main_thread();
+    NSApplication::sharedApplication(marker).activate();
+    let alert = NSAlert::new(marker);
+    alert.setMessageText(&NSString::from_str(&format!("Mini Bar {version} is ready. Install now?")));
+    alert.setInformativeText(&NSString::from_str("Mini Bar quits, updates and opens again. Later asks again at the next check."));
+    alert.addButtonWithTitle(&NSString::from_str("Install"));
+    alert.addButtonWithTitle(&NSString::from_str("Later"));
+    alert.runModal() == NSAlertFirstButtonReturn
 }
 
 /// Starts a script that waits for Mini Bar to quit, puts the new copy where this one is, and opens it;
