@@ -55,6 +55,8 @@ A full menu bar hides the icons you need behind the notch. Mini Bar keeps the on
         <li>Each app is <b>Always show</b>, <b>Show on click</b> or <b>Never show</b></li>
         <li>Drag apps in Settings to set their order</li>
         <li>Can show every icon on a large screen and tuck them away on a laptop</li>
+        <li>macOS's own icons (clock, Control Centre, Wi-Fi, battery, Spotlight, Siri) are never tucked away</li>
+        <li>While a camera or microphone is in use, every icon comes back, so the in use indicator always shows</li>
       </ul>
     </td>
     <td valign="top" width="33%">
@@ -112,7 +114,7 @@ Updates install themselves: the app asks you first and checks our signature.
 The app checks every update itself. This checks your first download by hand. You need OpenSSL 3 (`brew install openssl` on Mac, included in Git for Windows). Run it in the folder with your download, with `TAG` set to its release:
 
 ```sh
-TAG=v0.3.1
+TAG=v0.3.2
 curl -sSLO https://github.com/developedByAshu/mini-bar/releases/download/$TAG/SHA256SUMS.txt
 curl -sSL https://raw.githubusercontent.com/developedByAshu/mini-bar/main/signatures/$TAG.sig | xxd -r -p > SHA256SUMS.sig
 printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAu9CJdb1tJuzDO+ANYtPdD2j5jYhW5+hEeJb6i8ltAqQ=\n-----END PUBLIC KEY-----\n' > release-key.pem
@@ -150,6 +152,7 @@ killall MiniBar MiniBarHelper
 - That check sends only the app's name. GitHub sees your IP address, as any website does.
 - Your choices are stored only on your Mac. No account, tracking, ads or server of mine.
 - With Screen Recording on, it captures only the icons it tucks away.
+- It checks only whether a camera or microphone is in use, to bring every icon back so macOS's indicator shows. It never opens either and needs no permission for it.
 - The code is all here, so you can check it yourself or ask an AI to.
 
 </details>
@@ -189,4 +192,4 @@ On a Mac with Apple silicon you need Rust and the Xcode command line tools. This
 
 [GPL-3.0](LICENSE). The hiding approach is adapted from Icey, Barometer and Thaw, all GPL-3.0.
 
-<!-- README reviewed 29 Nov 2026 -->
+<!-- README reviewed 30 Nov 2026 -->

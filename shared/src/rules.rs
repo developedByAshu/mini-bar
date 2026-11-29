@@ -3,6 +3,10 @@
 //! macOS 27 hides menu bar icons by app, through an allow list: while a hide is on, only the listed
 //! apps (and the system's own items) keep their icons. So each state turns into the set of apps to
 //! hide, and the allow list is every running app minus that set.
+//!
+//! Items that belong to macOS itself are never hidden: they are told apart by the app that owns them
+//! (any Apple bundle id), never by where they sit on the bar or what they are called, so other layouts,
+//! languages, notched screens and extra displays make no difference.
 
 use crate::settings::{Section, Settings, REHIDE_CHOICES, REHIDE_SECONDS_DEFAULT};
 use std::collections::BTreeSet;
@@ -41,7 +45,7 @@ pub fn apps_to_hide(settings: &Settings, opened: Option<&str>, is_large: bool) -
     settings
         .sections
         .iter()
-        .filter(|(id, section)| **section != Section::Shown && Some(id.as_str()) != opened && !(shows_on_click_apps && **section == Section::Hidden))
+        .filter(|(id, section)| !is_system_owned(id) && **section != Section::Shown && Some(id.as_str()) != opened && !(shows_on_click_apps && **section == Section::Hidden))
         .map(|(id, _)| id.clone())
         .collect()
 }
@@ -68,20 +72,47 @@ pub fn moved(order: &[String], shown: &[String], from: usize, to: usize) -> Vec<
     reordered
 }
 
+/// The apps behind macOS's own menu bar items: Control Centre (Wi-Fi, Bluetooth, battery, Focus, sound,
+/// the camera, microphone and screen recording indicators), the clock and menu extras, Spotlight, Siri,
+/// the input menu, Notification Centre, Screen Mirroring and the menu bar host itself. They are allowed
+/// in every hide even when not running yet, so an item one of them adds later is never hidden.
+pub const SYSTEM_MENU_BAR_OWNERS: [&str; 10] = [
+    "com.apple.controlcenter",
+    "com.apple.systemuiserver",
+    "com.apple.MenuBarAgent",
+    "com.apple.Spotlight",
+    "com.apple.Siri",
+    "com.apple.TextInputMenuAgent",
+    "com.apple.TextInputSwitcher",
+    "com.apple.notificationcenterui",
+    "com.apple.AirPlayUIAgent",
+    "com.apple.weather.menu",
+];
+
+/// Returns true when an app is part of macOS: every Apple bundle id. Its menu bar items always stay on
+/// the bar, so it is never listed, never hidden and always allowed. Only other makers' apps can hide.
+pub fn is_system_owned(id: &str) -> bool {
+    id.get(..10).is_some_and(|prefix| prefix.eq_ignore_ascii_case("com.apple."))
+}
+
 /// Returns the allow list for a hide: every known app (`known`: the installed apps and every app seen
-/// running) except those to hide. Mini Bar's own id is always kept, so its icon can never be hidden by
-/// its own choices. None means no running app needs hiding, and then no hide should be on at all (a
-/// live hide also stops clicks on the clock).
+/// running) except those to hide. Mini Bar's own id and every app of macOS itself are always kept, so
+/// neither can be hidden by the user's choices. None means no hide should be on at all: no running app
+/// needs hiding (a live hide also stops clicks on the clock), or a camera or microphone is in use
+/// (`is_capturing`), as macOS drops its in use indicator from the bar while any hide is on and that
+/// indicator must show the moment it appears.
 ///
 /// The list is built from known apps rather than the running ones so it stays the same when apps
 /// start and quit: each new list means a new hide, and macOS re-lays out the menu bar for a moment
 /// while it swaps hides, which made the icons jump.
-pub fn allow_list(running: &BTreeSet<String>, known: &BTreeSet<String>, to_hide: &BTreeSet<String>, own_id: &str) -> Option<Vec<String>> {
-    if !running.iter().any(|id| to_hide.contains(id) && id != own_id) {
+pub fn allow_list(running: &BTreeSet<String>, known: &BTreeSet<String>, to_hide: &BTreeSet<String>, own_id: &str, is_capturing: bool) -> Option<Vec<String>> {
+    let hides = |id: &String| to_hide.contains(id) && id != own_id && !is_system_owned(id);
+    if is_capturing || !running.iter().any(hides) {
         return None;
     }
-    let mut allowed: BTreeSet<String> = known.union(running).filter(|id| !to_hide.contains(*id)).cloned().collect();
+    let mut allowed: BTreeSet<String> = known.union(running).filter(|id| !hides(id)).cloned().collect();
     allowed.insert(own_id.to_string());
+    allowed.extend(SYSTEM_MENU_BAR_OWNERS.iter().map(|id| id.to_string()));
     Some(allowed.into_iter().collect())
 }
 
@@ -172,23 +203,23 @@ mod tests {
 
     #[test]
     fn allow_list_keeps_every_other_running_app_and_mini_bar() {
-        let allowed = allow_list(&set(&["a", "c", "d"]), &set(&[]), &set(&["a", "b"]), OWN).unwrap();
-        assert_eq!(allowed, vec!["c".to_string(), "com.developedbyashu.minibar".to_string(), "d".to_string()]);
+        let allowed = allow_list(&set(&["a", "c", "d"]), &set(&[]), &set(&["a", "b"]), OWN, false).unwrap();
+        assert_eq!(without_system(&allowed), vec!["c".to_string(), "com.developedbyashu.minibar".to_string(), "d".to_string()]);
     }
 
     #[test]
     fn nothing_running_to_hide_means_no_hide() {
-        assert_eq!(allow_list(&set(&["c", "d"]), &set(&["a", "x"]), &set(&["a"]), OWN), None);
-        assert_eq!(allow_list(&set(&["c"]), &set(&[]), &set(&[]), OWN), None);
+        assert_eq!(allow_list(&set(&["c", "d"]), &set(&["a", "x"]), &set(&["a"]), OWN, false), None);
+        assert_eq!(allow_list(&set(&["c"]), &set(&[]), &set(&[]), OWN, false), None);
     }
 
     #[test]
     fn apps_starting_and_quitting_keep_the_same_list() {
         let known = set(&["a", "b", "c", "x"]);
         let to_hide = set(&["a"]);
-        let before = allow_list(&set(&["a", "b"]), &known, &to_hide, OWN);
-        let after_start = allow_list(&set(&["a", "b", "c"]), &known, &to_hide, OWN);
-        let after_quit = allow_list(&set(&["a"]), &known, &to_hide, OWN);
+        let before = allow_list(&set(&["a", "b"]), &known, &to_hide, OWN, false);
+        let after_start = allow_list(&set(&["a", "b", "c"]), &known, &to_hide, OWN, false);
+        let after_quit = allow_list(&set(&["a"]), &known, &to_hide, OWN, false);
         assert_eq!(before, after_start);
         assert_eq!(before, after_quit);
         assert!(!before.unwrap().contains(&"a".to_string()));
@@ -196,9 +227,51 @@ mod tests {
 
     #[test]
     fn mini_bar_never_hides_itself() {
-        assert_eq!(allow_list(&set(&[OWN, "c"]), &set(&[]), &set(&[OWN]), OWN), None);
-        let allowed = allow_list(&set(&[OWN, "a"]), &set(&[]), &set(&[OWN, "a"]), OWN).unwrap();
-        assert_eq!(allowed, vec![OWN.to_string()]);
+        assert_eq!(allow_list(&set(&[OWN, "c"]), &set(&[]), &set(&[OWN]), OWN, false), None);
+        let allowed = allow_list(&set(&[OWN, "a"]), &set(&[]), &set(&[OWN, "a"]), OWN, false).unwrap();
+        assert_eq!(without_system(&allowed), vec![OWN.to_string()]);
+    }
+
+    /// The allow list minus the always allowed system owners, for comparing the rest.
+    fn without_system(allowed: &[String]) -> Vec<String> {
+        allowed.iter().filter(|id| !is_system_owned(id)).cloned().collect()
+    }
+
+    #[test]
+    fn apple_ids_are_system_owned_by_owner_not_name() {
+        for id in ["com.apple.controlcenter", "com.apple.systemuiserver", "com.apple.Spotlight", "com.apple.Siri", "com.apple.TextInputMenuAgent", "com.apple.MenuBarAgent", "com.apple.weather.menu", "COM.APPLE.Foo"] {
+            assert!(is_system_owned(id), "{id} belongs to macOS");
+        }
+        for id in ["com.applesauce.app", "com.apple", "com.developedbyashu.minibar", "org.hammerspoon.Hammerspoon", "apple.com.thing", "", "com.appl"] {
+            assert!(!is_system_owned(id), "{id} is a third-party app");
+        }
+        assert!(SYSTEM_MENU_BAR_OWNERS.iter().all(|id| is_system_owned(id)));
+    }
+
+    #[test]
+    fn system_items_never_hide_even_when_chosen() {
+        let settings = settings_with(&[("com.apple.controlcenter", Section::AlwaysHidden), ("com.apple.weather.menu", Section::Hidden), ("a", Section::Hidden)]);
+        assert_eq!(apps_to_hide(&settings, None, false), set(&["a"]));
+        let to_hide = set(&["com.apple.controlcenter", "com.apple.Spotlight", "a"]);
+        let allowed = allow_list(&set(&["a", "com.apple.controlcenter", "com.apple.Spotlight"]), &set(&[]), &to_hide, OWN, false).unwrap();
+        assert!(!allowed.contains(&"a".to_string()));
+        for id in SYSTEM_MENU_BAR_OWNERS.iter().chain(&["com.apple.Spotlight"]) {
+            assert!(allowed.contains(&id.to_string()), "{id} stays on the bar");
+        }
+    }
+
+    #[test]
+    fn only_system_apps_running_means_no_hide() {
+        let to_hide = set(&["com.apple.controlcenter", "x"]);
+        assert_eq!(allow_list(&set(&["com.apple.controlcenter"]), &set(&[]), &to_hide, OWN, false), None);
+    }
+
+    #[test]
+    fn a_camera_or_microphone_in_use_ends_the_hide() {
+        let running = set(&["a", "b"]);
+        let to_hide = set(&["a"]);
+        assert!(allow_list(&running, &set(&[]), &to_hide, OWN, false).is_some());
+        assert_eq!(allow_list(&running, &set(&[]), &to_hide, OWN, true), None, "the in use indicator must show");
     }
 
     #[test]

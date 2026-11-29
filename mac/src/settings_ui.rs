@@ -11,7 +11,7 @@ use crate::surface::{self, SettingsView, KEY_ESCAPE};
 use crate::delegate::delegate;
 use crate::theme::{apply_title_bar, current_theme, dark_theme, draw_made_with_love, light_theme, set_theme_choice, Theme};
 use crate::{app, startup, status_icon, updater};
-use minibar_shared::rules::{next_rehide, sort_by_order};
+use minibar_shared::rules::{is_system_owned, next_rehide, sort_by_order};
 use minibar_shared::update::{UpdateCheck, UPDATE_CHECKS};
 use minibar_shared::icon::{IconStyle, ICON_STYLES};
 use minibar_shared::settings::{
@@ -276,7 +276,8 @@ fn listed_apps(settings: &Settings) -> Vec<ListedApp> {
     let running: Vec<MenuBarApp> = apps::menu_bar_apps();
     let mut listed: Vec<ListedApp> = running.into_iter().map(|app| ListedApp { bundle_id: app.bundle_id, name: app.name, icon: app.icon, is_running: true }).collect();
     sort_by_order(&mut listed, &settings.order, |app| &app.bundle_id, |app| app.name.clone());
-    for id in settings.sections.keys() {
+    // An app of macOS saved by an older version is left out: its items always stay on the bar.
+    for id in settings.sections.keys().filter(|id| !is_system_owned(id)) {
         if !listed.iter().any(|app| &app.bundle_id == id) {
             let name = id.rsplit('.').next().unwrap_or(id).to_string();
             listed.push(ListedApp { bundle_id: id.clone(), name, icon: None, is_running: false });

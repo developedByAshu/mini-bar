@@ -4,6 +4,7 @@
 //! Each app still publishes its icons through Accessibility under its "extras menu bar", which needs
 //! the Accessibility permission. Without it, every running background app is listed instead.
 
+use minibar_shared::rules::is_system_owned;
 use objc2::rc::Retained;
 use objc2_app_kit::{NSApplicationActivationPolicy, NSImage, NSRunningApplication, NSWorkspace};
 use objc2_foundation::{NSDictionary, NSNumber, NSString};
@@ -13,8 +14,6 @@ use std::ffi::c_void;
 /// Mini Bar's own id. Its icon is never hidden.
 pub const OWN_ID: &str = "com.developedbyashu.minibar";
 const HELPER_ID: &str = "com.developedbyashu.minibar.helper";
-/// Apps whose items are the system's own, which a hide never touches.
-const SYSTEM_IDS: [&str; 4] = ["com.apple.controlcenter", "com.apple.systemuiserver", "com.apple.MenuBarAgent", "com.apple.Spotlight"];
 
 type AxElement = *const c_void;
 const AX_SUCCESS: i32 = 0;
@@ -117,17 +116,10 @@ fn menu_bar_icon_count(pid: i32) -> isize {
     }
 }
 
-/// Apple's own background apps that do put an icon in the menu bar, kept when Accessibility is off.
-const APPLE_MENU_BAR_IDS: [&str; 1] = ["com.apple.weather.menu"];
-
+/// Returns true when an app can be placed in a section: never Mini Bar itself, and never an app of
+/// macOS, whose items always stay on the bar.
 fn is_listed(id: &str) -> bool {
-    id != OWN_ID && id != HELPER_ID && !SYSTEM_IDS.contains(&id)
-}
-
-/// Without Accessibility the icons cannot be counted, so Apple's many background agents are left out,
-/// bar the few known to show an icon.
-fn is_likely_menu_bar_app(id: &str) -> bool {
-    !id.starts_with("com.apple.") || APPLE_MENU_BAR_IDS.contains(&id)
+    id != OWN_ID && id != HELPER_ID && !is_system_owned(id)
 }
 
 /// Returns every running app with a bundle id. The allow list is built from these.
@@ -153,7 +145,7 @@ pub fn menu_bar_apps() -> Vec<MenuBarApp> {
             if trusted {
                 menu_bar_icon_count(app.processIdentifier()) > 0
             } else {
-                app.activationPolicy() == NSApplicationActivationPolicy::Accessory && app.bundleIdentifier().is_some_and(|id| is_likely_menu_bar_app(&id.to_string()))
+                app.activationPolicy() == NSApplicationActivationPolicy::Accessory
             }
         })
         .filter_map(|app| describe(&app))
@@ -298,8 +290,9 @@ pub fn all_menu_bar_item_rects() -> Vec<(String, (f64, f64, f64, f64))> {
 }
 
 /// The folders apps are installed in, searched one level of subfolders deep (an app inside a vendor
-/// folder, as some installers do).
-const APP_FOLDERS: [&str; 4] = ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities"];
+/// folder, as some installers do). CoreServices holds macOS's own menu bar agents, so one that starts
+/// after the hide is already allowed.
+const APP_FOLDERS: [&str; 5] = ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities", "/System/Library/CoreServices"];
 
 /// Returns every running app that can show a menu bar icon: background-only processes cannot, so they
 /// never need a place in the allow list.
