@@ -204,23 +204,23 @@ mod tests {
 
     #[test]
     fn allow_list_keeps_every_other_running_app_and_mini_bar() {
-        let allowed = allow_list(&set(&["a", "c", "d"]), &set(&[]), &set(&["a", "b"]), OWN, false).unwrap();
+        let allowed = allow_list(&set(&["a", "c", "d"]), &set(&[]), &set(&["a", "b"]), OWN).unwrap();
         assert_eq!(without_system(&allowed), vec!["c".to_string(), "com.developedbyashu.minibar".to_string(), "d".to_string()]);
     }
 
     #[test]
     fn nothing_running_to_hide_means_no_hide() {
-        assert_eq!(allow_list(&set(&["c", "d"]), &set(&["a", "x"]), &set(&["a"]), OWN, false), None);
-        assert_eq!(allow_list(&set(&["c"]), &set(&[]), &set(&[]), OWN, false), None);
+        assert_eq!(allow_list(&set(&["c", "d"]), &set(&["a", "x"]), &set(&["a"]), OWN), None);
+        assert_eq!(allow_list(&set(&["c"]), &set(&[]), &set(&[]), OWN), None);
     }
 
     #[test]
     fn apps_starting_and_quitting_keep_the_same_list() {
         let known = set(&["a", "b", "c", "x"]);
         let to_hide = set(&["a"]);
-        let before = allow_list(&set(&["a", "b"]), &known, &to_hide, OWN, false);
-        let after_start = allow_list(&set(&["a", "b", "c"]), &known, &to_hide, OWN, false);
-        let after_quit = allow_list(&set(&["a"]), &known, &to_hide, OWN, false);
+        let before = allow_list(&set(&["a", "b"]), &known, &to_hide, OWN);
+        let after_start = allow_list(&set(&["a", "b", "c"]), &known, &to_hide, OWN);
+        let after_quit = allow_list(&set(&["a"]), &known, &to_hide, OWN);
         assert_eq!(before, after_start);
         assert_eq!(before, after_quit);
         assert!(!before.unwrap().contains(&"a".to_string()));
@@ -228,8 +228,8 @@ mod tests {
 
     #[test]
     fn mini_bar_never_hides_itself() {
-        assert_eq!(allow_list(&set(&[OWN, "c"]), &set(&[]), &set(&[OWN]), OWN, false), None);
-        let allowed = allow_list(&set(&[OWN, "a"]), &set(&[]), &set(&[OWN, "a"]), OWN, false).unwrap();
+        assert_eq!(allow_list(&set(&[OWN, "c"]), &set(&[]), &set(&[OWN]), OWN), None);
+        let allowed = allow_list(&set(&[OWN, "a"]), &set(&[]), &set(&[OWN, "a"]), OWN).unwrap();
         assert_eq!(without_system(&allowed), vec![OWN.to_string()]);
     }
 
@@ -254,7 +254,7 @@ mod tests {
         let settings = settings_with(&[("com.apple.controlcenter", Section::AlwaysHidden), ("com.apple.weather.menu", Section::Hidden), ("a", Section::Hidden)]);
         assert_eq!(apps_to_hide(&settings, None, false), set(&["a"]));
         let to_hide = set(&["com.apple.controlcenter", "com.apple.Spotlight", "a"]);
-        let allowed = allow_list(&set(&["a", "com.apple.controlcenter", "com.apple.Spotlight"]), &set(&[]), &to_hide, OWN, false).unwrap();
+        let allowed = allow_list(&set(&["a", "com.apple.controlcenter", "com.apple.Spotlight"]), &set(&[]), &to_hide, OWN).unwrap();
         assert!(!allowed.contains(&"a".to_string()));
         for id in SYSTEM_MENU_BAR_OWNERS.iter().chain(&["com.apple.Spotlight"]) {
             assert!(allowed.contains(&id.to_string()), "{id} stays on the bar");
@@ -264,15 +264,15 @@ mod tests {
     #[test]
     fn only_system_apps_running_means_no_hide() {
         let to_hide = set(&["com.apple.controlcenter", "x"]);
-        assert_eq!(allow_list(&set(&["com.apple.controlcenter"]), &set(&[]), &to_hide, OWN, false), None);
+        assert_eq!(allow_list(&set(&["com.apple.controlcenter"]), &set(&[]), &to_hide, OWN), None);
     }
 
     #[test]
-    fn a_camera_or_microphone_in_use_ends_the_hide() {
-        let running = set(&["a", "b"]);
-        let to_hide = set(&["a"]);
-        assert!(allow_list(&running, &set(&[]), &to_hide, OWN, false).is_some());
-        assert_eq!(allow_list(&running, &set(&[]), &to_hide, OWN, true), None, "the in use indicator must show");
+    fn the_hide_holds_whatever_is_in_use() {
+        // macOS keeps its privacy dot on the bar under a hide, so nothing in use ends it.
+        let allowed = allow_list(&set(&["a", "b"]), &set(&[]), &set(&["a"]), OWN).unwrap();
+        assert!(!allowed.contains(&"a".to_string()), "a tucked icon stays tucked");
+        assert!(allowed.contains(&"com.apple.controlcenter".to_string()), "Control Centre's items stay");
     }
 
     #[test]
