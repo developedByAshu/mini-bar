@@ -127,11 +127,6 @@ define_class!(
             app::on_apps_settled();
         }
 
-        #[unsafe(method(captureCheck:))]
-        fn capture_check(&self, _timer: &NSTimer) {
-            app::on_capture_check();
-        }
-
         #[unsafe(method(pressOpened:))]
         fn press_opened(&self, _timer: &NSTimer) {
             app::on_press_opened();

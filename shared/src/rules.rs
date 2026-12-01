@@ -98,16 +98,17 @@ pub fn is_system_owned(id: &str) -> bool {
 /// Returns the allow list for a hide: every known app (`known`: the installed apps and every app seen
 /// running) except those to hide. Mini Bar's own id and every app of macOS itself are always kept, so
 /// neither can be hidden by the user's choices. None means no hide should be on at all: no running app
-/// needs hiding (a live hide also stops clicks on the clock), or a camera or microphone is in use
-/// (`is_capturing`), as macOS drops its in use indicator from the bar while any hide is on and that
-/// indicator must show the moment it appears.
+/// needs hiding (a live hide also stops clicks on the clock).
+///
+/// A camera, microphone, screen recording or location in use never ends the hide: macOS keeps its own
+/// privacy dot on the bar while a hide is on, so the user always sees it, and tucked icons stay tucked.
 ///
 /// The list is built from known apps rather than the running ones so it stays the same when apps
 /// start and quit: each new list means a new hide, and macOS re-lays out the menu bar for a moment
 /// while it swaps hides, which made the icons jump.
-pub fn allow_list(running: &BTreeSet<String>, known: &BTreeSet<String>, to_hide: &BTreeSet<String>, own_id: &str, is_capturing: bool) -> Option<Vec<String>> {
+pub fn allow_list(running: &BTreeSet<String>, known: &BTreeSet<String>, to_hide: &BTreeSet<String>, own_id: &str) -> Option<Vec<String>> {
     let hides = |id: &String| to_hide.contains(id) && id != own_id && !is_system_owned(id);
-    if is_capturing || !running.iter().any(hides) {
+    if !running.iter().any(hides) {
         return None;
     }
     let mut allowed: BTreeSet<String> = known.union(running).filter(|id| !hides(id)).cloned().collect();

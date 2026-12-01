@@ -9,7 +9,7 @@ use crate::apps::{has_open_menu, installed_app_ids, press_menu_bar_item, right_c
 use crate::delegate::{current_event_asks_for_menu, current_event_has_option, delegate, main_thread, start_timer, watch_system_events};
 use crate::hider::Hider;
 use crate::reveal_ui::{self, PanelItem};
-use crate::{glyphs, menu_ui, sensors, settings_ui, status_icon, theme, updater};
+use crate::{glyphs, menu_ui, settings_ui, status_icon, theme, updater};
 use minibar_shared::rules::{allow_list, apps_to_hide, is_large_screen, is_system_owned, is_small_screen, rehide_after, sort_by_order, PanelScope};
 use minibar_shared::icon::IconStyle;
 use minibar_shared::settings::{Settings, ShowAs};
@@ -66,10 +66,6 @@ struct App {
     known: BTreeSet<String>,
     /// Waits a moment after an app starts or quits, so a burst of them makes one update.
     apps_timer: Option<Retained<NSTimer>>,
-    /// True while a camera or microphone is in use, when no hide may be on (see `sensors.rs`).
-    is_capturing: bool,
-    /// Checks every few seconds, only while a camera or microphone is in use, for when both stop.
-    capture_timer: Option<Retained<NSTimer>>,
     rehide_timer: Option<Retained<NSTimer>>,
     hover_timer: Option<Retained<NSTimer>>,
     /// The style and open state the icon was last drawn with.
@@ -123,8 +119,6 @@ pub fn finish_startup() {
             hider: Hider::default(),
             known: installed_app_ids(),
             apps_timer: None,
-            is_capturing: false,
-            capture_timer: None,
             rehide_timer: None,
             hover_timer: None,
             drawn_icon: None,
@@ -137,8 +131,6 @@ pub fn finish_startup() {
         with_app(sync_hide);
     }));
     watch_system_events();
-    sensors::watch(on_capture_changed);
-    on_capture_changed();
     start_check_if_asked();
     updater::on_launch();
 }
@@ -154,7 +146,7 @@ fn sync_hide(app: &mut App) {
     let to_hide = hidden_now(app);
     let running = running_ui_ids();
     app.known.extend(running.iter().cloned());
-    app.hider.apply(allow_list(&running, &app.known, &to_hide, OWN_ID, app.is_capturing));
+    app.hider.apply(allow_list(&running, &app.known, &to_hide, OWN_ID));
     refresh_icon(app);
 }
 
@@ -429,40 +421,6 @@ pub fn on_apps_settled() {
         sync_hide(app);
     });
     settings_ui::on_apps_changed();
-}
-
-/// How often the camera and microphone are checked again while one is in use. The hide comes back on
-/// the first check that finds both off, so a short pause in a call does not shuffle the bar twice, and
-/// a stop whose notice never came is still seen. Nothing is checked while neither is in use.
-const CAPTURE_CHECK_SECONDS: f64 = 2.0;
-
-/// A camera or microphone started or stopped. Starting ends the hide at once, so macOS's in use
-/// indicator shows the moment it appears; the hide comes back once a later check finds both off.
-pub fn on_capture_changed() {
-    if !sensors::is_capture_in_use() {
-        return;
-    }
-    with_app(|app| {
-        if !app.is_capturing {
-            app.is_capturing = true;
-            sync_hide(app);
-        }
-        if app.capture_timer.is_none() {
-            app.capture_timer = Some(start_timer(CAPTURE_CHECK_SECONDS, sel!(captureCheck:), true));
-        }
-    });
-}
-
-/// Checks again while a camera or microphone was in use; once both are off the hide comes back.
-pub fn on_capture_check() {
-    if sensors::is_capture_in_use() {
-        return;
-    }
-    with_app(|app| {
-        cancel_timer(&mut app.capture_timer);
-        app.is_capturing = false;
-        sync_hide(app);
-    });
 }
 
 /// Returns the menu bar item's frame and its screen's usable area, which the menu is placed against.

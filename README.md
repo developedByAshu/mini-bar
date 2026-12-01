@@ -56,7 +56,7 @@ A full menu bar hides the icons you need behind the notch. Mini Bar keeps the on
         <li>Drag apps in Settings to set their order</li>
         <li>Can show every icon on a large screen and tuck them away on a laptop</li>
         <li>macOS's own icons (clock, Control Centre, Wi-Fi, battery, Spotlight, Siri) are never tucked away</li>
-        <li>While a camera or microphone is in use, every icon comes back, so the in use indicator always shows</li>
+        <li>While a camera, microphone or screen recording is in use, macOS's privacy dot stays on the bar and tucked icons stay tucked</li>
       </ul>
     </td>
     <td valign="top" width="33%">
@@ -152,7 +152,6 @@ killall MiniBar MiniBarHelper
 - That check sends only the app's name. GitHub sees your IP address, as any website does.
 - Your choices are stored only on your Mac. No account, tracking, ads or server of mine.
 - With Screen Recording on, it captures only the icons it tucks away.
-- It checks only whether a camera or microphone is in use, to bring every icon back so macOS's indicator shows. It never opens either and needs no permission for it.
 - The code is all here, so you can check it yourself or ask an AI to.
 
 </details>
