@@ -13,6 +13,7 @@ use crate::menu_ui::{place_menu_window, Metrics};
 const BAR_TILE_ROOM: i32 = 16;
 /// Room past the menu's own padding at each end of the Bar.
 const BAR_END_ROOM: i32 = 6;
+use crate::glyphs::MenuGlyph;
 use crate::theme::theme_for;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -29,8 +30,9 @@ pub struct PanelItem {
     pub bundle_id: String,
     pub name: String,
     pub icon: Option<Retained<NSImage>>,
-    /// The app's own menu bar icon, when it was captured; drawn in the text colour, as on the bar.
-    pub glyph: Option<Retained<NSImage>>,
+    /// The app's own menu bar icon, when it was captured: its monochrome ink in the text colour, as on
+    /// the bar, and any parts with a colour of their own in that colour.
+    pub glyph: Option<MenuGlyph>,
 }
 
 /// The largest width a glyph may take, in icon heights, so a wide one (a speed readout) stays tidy.
@@ -39,7 +41,7 @@ const GLYPH_MAX_WIDTHS: f64 = 4.0;
 /// Returns the size a glyph draws at for an icon `size` tall. A glyph that fits is drawn at the exact
 /// size it was captured at, pixel for pixel, as stretching a capture blurs it; a larger one is scaled
 /// down to fit. Either way it is at most `GLYPH_MAX_WIDTHS` icon heights wide.
-fn glyph_size(glyph: &NSImage, size: i32) -> (i32, i32) {
+fn glyph_size(glyph: &MenuGlyph, size: i32) -> (i32, i32) {
     let natural = glyph.size();
     if natural.height <= 0.0 || natural.width <= 0.0 {
         return (size, size);
@@ -333,12 +335,16 @@ impl RevealView {
 }
 
 /// Draws an item's icon `size` tall, centred in a box from `x` that is `room` wide: its menu bar glyph
-/// in the text colour when one was captured, else its Dock icon.
+/// (ink in the text colour, coloured parts in their own colour) when one was captured, else its Dock icon.
 fn draw_icon(item: &PanelItem, (x, y, room): (i32, i32, i32), size: i32, theme: &crate::theme::Theme) {
     if let Some(glyph) = &item.glyph {
         let (width, height) = glyph_size(glyph, size);
         let (width, height) = if width > room { (room, (f64::from(height) * f64::from(room) / f64::from(width)).round() as i32) } else { (width, height) };
-        canvas::image_in(x + (room - width) / 2, y + (size - height) / 2, width, height, &canvas::tinted(glyph, theme.text));
+        let (left, top) = (x + (room - width) / 2, y + (size - height) / 2);
+        canvas::image_in(left, top, width, height, &canvas::tinted(&glyph.ink, theme.text));
+        if let Some(colour) = &glyph.colour {
+            canvas::image_in(left, top, width, height, colour);
+        }
         return;
     }
     let left = x + (room - size) / 2;

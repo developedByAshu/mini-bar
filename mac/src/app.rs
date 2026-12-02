@@ -320,6 +320,17 @@ pub fn on_menu_opening(menu: &NSMenu) {
         app.is_panel_open = is_panel;
         refresh_icon(app);
     });
+    refresh_drawn_glyphs();
+}
+
+/// Captures again every tucked app icon that is on the bar right now (all icons are out on a large
+/// screen, or while one is opened), so a colour or reading it changed shows the next time the Bar or
+/// List opens. Icons the hide keeps away are skipped, as macOS does not draw them anywhere.
+fn refresh_drawn_glyphs() {
+    let Some((tucked, hidden)) = with_app(|app| (tucked_ids(&app.settings), hidden_now(app))) else {
+        return;
+    };
+    glyphs::capture_then(&tucked, &hidden, Box::new(|| {}));
 }
 
 /// The menu closed, by a pick, Escape or a click outside: opens the picked app, if any.
@@ -355,15 +366,30 @@ fn is_pointer_on_menu_bar() -> bool {
 /// Tucks the opened app away when the re-hide time comes, unless the pointer is still on the bar or the
 /// app's menu is still open.
 pub fn on_rehide_timer() {
-    with_app(|app| {
+    let to_close = with_app(|app| {
         app.rehide_timer = None;
         let is_in_use = is_pointer_on_menu_bar() || app.opened.as_deref().is_some_and(has_open_menu);
         if is_in_use {
             app.rehide_timer = Some(start_timer(REHIDE_RETRY_SECONDS, sel!(rehide:), false));
+            None
         } else {
-            close_opened(app);
+            app.opened.clone().map(|id| (id, hidden_now(app)))
         }
-    });
+    })
+    .flatten();
+    let Some((id, hidden)) = to_close else {
+        return;
+    };
+    // The icon is still out: it is captured once more as it goes, so a change it showed while the user
+    // had it open (a battery that filled up) is what the Bar and List show next.
+    let ids = [id.clone()];
+    glyphs::capture_then(&ids, &hidden, Box::new(move || {
+        with_app(|app| {
+            if app.opened.as_deref() == Some(id.as_str()) {
+                close_opened(app);
+            }
+        });
+    }));
 }
 
 /// Starts waiting to see whether the pointer rests on the icon, when "Show on hover" is on.
