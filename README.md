@@ -114,7 +114,7 @@ Updates install themselves: the app asks you first and checks our signature.
 The app checks every update itself. This checks your first download by hand. You need OpenSSL 3 (`brew install openssl` on Mac, included in Git for Windows). Run it in the folder with your download, with `TAG` set to its release:
 
 ```sh
-TAG=v0.3.3
+TAG=v0.3.4
 curl -sSLO https://github.com/developedByAshu/mini-bar/releases/download/$TAG/SHA256SUMS.txt
 curl -sSL https://raw.githubusercontent.com/developedByAshu/mini-bar/main/signatures/$TAG.sig | xxd -r -p > SHA256SUMS.sig
 printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAu9CJdb1tJuzDO+ANYtPdD2j5jYhW5+hEeJb6i8ltAqQ=\n-----END PUBLIC KEY-----\n' > release-key.pem
@@ -172,7 +172,7 @@ killall MiniBar MiniBarHelper
 
 <details>
 <summary><b>Why does it need Screen Recording?</b></summary>
-<br>Only to show each app's real menu bar icon in the Bar and List. Without it, Mini Bar shows the apps' Dock icons instead.
+<br>Only to show each app's real menu bar icon in the Bar and List, in the same colours the app gives it on the bar. Without it, Mini Bar shows the apps' Dock icons instead.
 </details>
 
 <details>
