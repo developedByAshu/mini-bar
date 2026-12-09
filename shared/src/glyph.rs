@@ -49,6 +49,8 @@ const COLOURFUL: f32 = 0.25;
 const SOLID: f32 = 0.5;
 /// The share of the way from the bar to pure white or black that counts as full ink.
 const FULL_SHARE: f32 = 0.9;
+/// A blob at the capture's edge weaker than this share of the icon's strongest ink is a smudge.
+const SMUDGE_BELOW: f32 = 0.5;
 /// How far (in pixels) an edge pixel looks for solid ink to take its colour from.
 const EDGE_REACH: usize = 2;
 
@@ -91,6 +93,48 @@ fn to_bytes(ink: [f32; 3]) -> [u8; 3] {
     ink.map(|value| (value * 255.0).round() as u8)
 }
 
+/// A faint blob that touches the capture's edge is the glow of a neighbouring icon or the bar's
+/// highlight, not part of the icon. Left in, it would stretch the trim over the whole capture and the
+/// icon would draw small, with empty margins. A blob counts when it is weaker than `SMUDGE_BELOW` of
+/// the icon's strongest ink and reaches the edge; its coverage is cleared.
+fn drop_edge_smudges(mut coverage: Vec<u8>, width: usize, height: usize) -> Vec<u8> {
+    let peak = coverage.iter().copied().max().unwrap_or(0);
+    let limit = (f32::from(peak) * SMUDGE_BELOW) as u8;
+    let mut seen = vec![false; width * height];
+    for start in 0..width * height {
+        if seen[start] || coverage[start] < TRIM_BELOW {
+            continue;
+        }
+        let mut blob = vec![start];
+        let mut next = vec![start];
+        seen[start] = true;
+        let (mut strongest, mut at_edge) = (0_u8, false);
+        while let Some(index) = next.pop() {
+            let (x, y) = (index % width, index / width);
+            strongest = strongest.max(coverage[index]);
+            at_edge |= x == 0 || y == 0 || x + 1 == width || y + 1 == height;
+            for (dx, dy) in [(-1_i32, -1_i32), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)] {
+                let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                if nx < 0 || ny < 0 || nx >= width as i32 || ny >= height as i32 {
+                    continue;
+                }
+                let neighbour = ny as usize * width + nx as usize;
+                if !seen[neighbour] && coverage[neighbour] >= TRIM_BELOW {
+                    seen[neighbour] = true;
+                    blob.push(neighbour);
+                    next.push(neighbour);
+                }
+            }
+        }
+        if at_edge && strongest < limit {
+            for index in blob {
+                coverage[index] = 0;
+            }
+        }
+    }
+    coverage
+}
+
 /// Returns the glyph in a capture, trimmed to its ink, or None when the capture holds nothing that
 /// stands out (an empty spot, or a size too small to read).
 pub fn extract(capture: &Capture) -> Option<Glyph> {
@@ -124,6 +168,7 @@ pub fn extract(capture: &Capture) -> Option<Glyph> {
         })
         .collect();
     let coverage: Vec<u8> = alphas.iter().zip(&solid_colour).map(|(alpha, colour)| if colour.is_some() { 255 } else { (alpha * 255.0).round() as u8 }).collect();
+    let coverage = drop_edge_smudges(coverage, width, height);
     let is_ink = |x: usize, y: usize| coverage[y * width + x] >= TRIM_BELOW;
     let columns: Vec<usize> = (0..width).filter(|x| (0..height).any(|y| is_ink(*x, y))).collect();
     let rows: Vec<usize> = (0..height).filter(|y| (0..width).any(|x| is_ink(x, *y))).collect();
@@ -219,6 +264,24 @@ mod tests {
         let partial = glyph.coverage[1];
         assert!(partial > 0 && partial < 255, "{partial}");
         assert_eq!(glyph.colour[1], None);
+    }
+
+    #[test]
+    fn a_faint_corner_smudge_does_not_stretch_the_trim() {
+        let mut pixels = capture_with(grey(0.1), grey(0.95));
+        pixels[0] = grey(0.35);
+        pixels[6] = grey(0.25);
+        let glyph = extract_from(&pixels, 6, 4).unwrap();
+        assert_eq!((glyph.width, glyph.height, glyph.left, glyph.top), (2, 2, 2, 1));
+    }
+
+    #[test]
+    fn a_real_icon_touching_the_edge_is_kept() {
+        let mut pixels = vec![grey(0.1); 24];
+        pixels[0] = grey(0.95);
+        pixels[7] = grey(0.95);
+        let glyph = extract_from(&pixels, 6, 4).unwrap();
+        assert_eq!((glyph.left, glyph.top), (0, 0));
     }
 
     #[test]
