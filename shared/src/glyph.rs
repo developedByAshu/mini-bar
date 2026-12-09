@@ -47,6 +47,8 @@ const COLOURFUL: f32 = 0.25;
 /// A pixel this solid (0 to 1) shows its ink colour reliably. A fainter edge pixel is mostly
 /// background, so it takes the colour of the solid ink next to it instead.
 const SOLID: f32 = 0.5;
+/// The share of the way from the bar to pure white or black that counts as full ink.
+const FULL_SHARE: f32 = 0.9;
 /// How far (in pixels) an edge pixel looks for solid ink to take its colour from.
 const EDGE_REACH: usize = 2;
 
@@ -98,13 +100,19 @@ pub fn extract(capture: &Capture) -> Option<Glyph> {
     }
     let ground = background(capture);
     let differences: Vec<f32> = capture.rgb.iter().map(|pixel| difference(*pixel, ground)).collect();
-    // The icon's own strongest stroke is full ink, and every pixel scales against it, so strokes keep
-    // their full weight and edges their anti-aliasing on any bar, light or dark.
     let peak = differences.iter().copied().fold(0.0_f32, f32::max);
     if peak <= NOISE {
         return None;
     }
-    let alphas: Vec<f32> = differences.iter().map(|value| ((value - NOISE) / (peak - NOISE)).clamp(0.0, 1.0)).collect();
+    // Full ink is the bar's own opposite pole: pure white on a dark bar, pure black on a light one,
+    // which is how a normal menu bar icon is drawn. A dim icon (an app saying "off" by fading its
+    // icon) is therefore kept dim, and a bright one stays bright. The pole follows the direction the
+    // strongest stroke stands out in, so a tinted or mid-grey bar still works.
+    let strongest = differences.iter().enumerate().fold(0, |best, (index, value)| if *value > differences[best] { index } else { best });
+    let pole = if luminance(capture.rgb[strongest]) >= luminance(ground) { [1.0; 3] } else { [0.0; 3] };
+    // Real icons are rarely pure white or black, so 90% of the way to the pole already counts as full ink.
+    let full = (difference(pole, ground) * FULL_SHARE).max(NOISE * 2.0);
+    let alphas: Vec<f32> = differences.iter().map(|value| ((value - NOISE) / (full - NOISE)).clamp(0.0, 1.0)).collect();
     // A solid pixel with a clear colour is that colour, exactly as the bar shows it. It is often less
     // bright than a white outline beside it, which is a different colour, not a fainter stroke, so it
     // is drawn at full strength rather than scaled against the outline.
@@ -190,9 +198,17 @@ mod tests {
     }
 
     #[test]
-    fn faint_icons_still_reach_full_ink() {
-        let glyph = extract_from(&capture_with(grey(0.3), grey(0.55)), 6, 4).unwrap();
-        assert_eq!(glyph.coverage, vec![255, 0, 0, 255]);
+    fn a_dim_icon_stays_dim_and_a_bright_one_stays_bright() {
+        let dim = extract_from(&capture_with(grey(0.12), grey(0.45)), 6, 4).unwrap();
+        let bright = extract_from(&capture_with(grey(0.12), grey(0.95)), 6, 4).unwrap();
+        assert!(dim.coverage[0] > 60 && dim.coverage[0] < 170, "{}", dim.coverage[0]);
+        assert_eq!(bright.coverage[0], 255);
+    }
+
+    #[test]
+    fn a_dim_icon_on_a_light_bar_stays_dim() {
+        let dim = extract_from(&capture_with(grey(0.9), grey(0.5)), 6, 4).unwrap();
+        assert!(dim.coverage[0] > 60 && dim.coverage[0] < 170, "{}", dim.coverage[0]);
     }
 
     #[test]
